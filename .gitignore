@@ -1,0 +1,20 @@
+# Java / Maven
+smart-home-backed/target/
+smart-home-backed/logs/
+smart-home-backed/data/
+smart-home-backed/.venv/
+*.log
+
+# Node / Expo
+Smarthome-app/node_modules/
+Smarthome-app/.expo/
+Smarthome-app/dist/
+Smarthome-app/web-build/
+Smarthome-app/.env
+Smarthome-app/.env.local
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
