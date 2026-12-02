@@ -3,6 +3,11 @@ smart-home-backed/target/
 smart-home-backed/logs/
 smart-home-backed/data/
 smart-home-backed/.venv/
+smart-home-backed/.env
+smart-home-backed/.env.local
+.env.docker
+mosquitto/local-auth/
+mosquitto/config/passwd
 *.log
 
 # Node / Expo

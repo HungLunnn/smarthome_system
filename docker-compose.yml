@@ -1,0 +1,100 @@
+# SmartHome IoT Full-Stack Docker Compose (T-5)
+# Dựng toàn bộ MySQL 8 + Mosquitto MQTT (có bảo mật) + Spring Boot Backend bằng 1 lệnh:
+#   Copy-Item .env.docker.example .env.docker
+#   docker compose --env-file .env.docker up -d --build
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: smarthome-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-smart_home_db}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-SmartHomeMySQL2026!}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    ports:
+      - "${MYSQL_HOST_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${DB_PASSWORD:-SmartHomeMySQL2026!}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - smarthome-net
+
+  mosquitto:
+    build:
+      context: ./mosquitto
+      dockerfile: Dockerfile
+    container_name: smarthome-mosquitto
+    restart: unless-stopped
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:-smarthome}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-SmartHomeMqtt2026!}
+    ports:
+      - "${MQTT_HOST_PORT:-1883}:1883"
+    volumes:
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - smarthome-net
+
+  backend:
+    build:
+      context: ./smart-home-backed
+      dockerfile: Dockerfile
+    container_name: smarthome-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      DB_URL: jdbc:mysql://mysql:3306/${DB_NAME:-smart_home_db}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD:-SmartHomeMySQL2026!}
+      MQTT_BROKER_URL: tcp://mosquitto:1883
+      MQTT_USERNAME: ${MQTT_USERNAME:-smarthome}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-SmartHomeMqtt2026!}
+      MQTT_FALLBACK_TO_LOCAL_STATE: ${MQTT_FALLBACK_TO_LOCAL_STATE:-true}
+      APP_API_KEY: ${APP_API_KEY:-}
+      AI_RATE_LIMIT_PER_MINUTE: ${AI_RATE_LIMIT_PER_MINUTE:-20}
+      APP_CORS_ALLOWED_ORIGIN_PATTERNS: ${APP_CORS_ALLOWED_ORIGIN_PATTERNS:-http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*}
+      APP_SCHEDULE_TIMEZONE: ${TZ:-Asia/Ho_Chi_Minh}
+      FIREBASE_ENABLED: ${FIREBASE_ENABLED:-false}
+      FIREBASE_DATABASE_URL: ${FIREBASE_DATABASE_URL:-}
+      FIREBASE_AUTH_TOKEN: ${FIREBASE_AUTH_TOKEN:-}
+      FIREBASE_ROOT_PATH: ${FIREBASE_ROOT_PATH:-smart-home}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+    ports:
+      - "${BACKEND_HOST_PORT:-8090}:8090"
+    volumes:
+      - backend_logs:/app/logs
+    networks:
+      - smarthome-net
+
+volumes:
+  mysql_data:
+  mosquitto_data:
+  mosquitto_log:
+  backend_logs:
+
+networks:
+  smarthome-net:
+    driver: bridge

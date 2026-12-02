@@ -14,19 +14,25 @@ import {
   acknowledgeAlert,
   checkHealth,
   clearDeviceHistory,
+  createSchedule,
+  deleteSchedule,
   fetchAlerts,
   fetchCommandStatus,
   fetchDeviceAvailability,
   fetchDeviceHistory,
   fetchDeviceStatuses,
+  fetchSchedules,
   fetchSensorSummary,
   fetchSystemConfig,
   getApiBaseUrl,
+  getApiKey,
   hydrateApiBaseUrl,
   resetApiBaseUrl,
   sendDeviceCommand,
   sendSensorTelemetry,
   setApiBaseUrl,
+  setApiKey,
+  toggleSchedule,
   updateSystemConfig,
   type BackendCommandResponse,
   type BackendDeviceStatus,
@@ -34,9 +40,11 @@ import {
 import type {
   BackendHealthInfo,
   ConnectionStatus,
+  CreateSchedulePayload,
   DeviceAlertItem,
   DeviceAvailabilityInfo,
   DeviceHistoryLog,
+  DeviceScheduleItem,
   DeviceState,
   SensorData,
   SensorSummaryData,
@@ -64,10 +72,12 @@ type IoTContextValue = {
   devices: DeviceState;
   availability: Record<string, DeviceAvailabilityInfo>;
   alerts: DeviceAlertItem[];
+  schedules: DeviceScheduleItem[];
   systemConfig: SystemConfigState;
   historyLogs: DeviceHistoryLog[];
   targetHumidity: number;
   apiBaseUrl: string;
+  apiKey: string;
   healthInfo: BackendHealthInfo | null;
   lastSyncError: string | null;
   refreshData: () => Promise<void>;
@@ -76,10 +86,13 @@ type IoTContextValue = {
   setTargetHumidity: (humidity: number) => void;
   saveSystemConfig: (partial: Partial<SystemConfigState>) => Promise<SystemConfigState>;
   dismissAlert: (id: number) => Promise<void>;
+  addSchedule: (payload: CreateSchedulePayload) => Promise<DeviceScheduleItem>;
+  toggleScheduleEnabled: (id: number, enabled: boolean) => Promise<void>;
+  removeSchedule: (id: number) => Promise<void>;
   setLightOn: (isOn: boolean) => Promise<void>;
   setFanOn: (isOn: boolean) => Promise<void>;
   setFanSpeed: (speed: 1 | 2 | 3) => Promise<void>;
-  updateApiBaseUrl: (url: string) => Promise<ConnectionTestResult>;
+  updateApiBaseUrl: (url: string, apiKey?: string) => Promise<ConnectionTestResult>;
   resetToDefaultApiUrl: () => Promise<ConnectionTestResult>;
   testConnection: () => Promise<ConnectionTestResult>;
   pushSimulatedTelemetry: () => Promise<void>;
@@ -237,6 +250,7 @@ export function IoTProvider({ children }: PropsWithChildren) {
   const [apiBaseUrl, setApiBaseUrlState] = useState<string>(() =>
     getApiBaseUrl(),
   );
+  const [apiKey, setApiKeyState] = useState<string>(() => getApiKey());
   const [healthInfo, setHealthInfo] = useState<BackendHealthInfo | null>(null);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
 
@@ -257,6 +271,7 @@ export function IoTProvider({ children }: PropsWithChildren) {
     Record<string, DeviceAvailabilityInfo>
   >({});
   const [alerts, setAlerts] = useState<DeviceAlertItem[]>([]);
+  const [schedules, setSchedules] = useState<DeviceScheduleItem[]>([]);
   const [systemConfig, setSystemConfig] =
     useState<SystemConfigState>(DEFAULT_CONFIG);
   const [historyLogs, setHistoryLogs] = useState<DeviceHistoryLog[]>([]);
@@ -347,6 +362,7 @@ export function IoTProvider({ children }: PropsWithChildren) {
           avail,
           summary,
           activeAlerts,
+          scheduleList,
         ] = await Promise.all([
           checkHealth(),
           fetchDeviceStatuses(),
@@ -356,6 +372,7 @@ export function IoTProvider({ children }: PropsWithChildren) {
           fetchDeviceAvailability().catch(() => null),
           fetchSensorSummary(24).catch(() => null),
           fetchAlerts(true, 10).catch(() => null),
+          fetchSchedules().catch(() => null),
         ]);
 
         const nextHealth: BackendHealthInfo = {
@@ -387,6 +404,9 @@ export function IoTProvider({ children }: PropsWithChildren) {
         if (activeAlerts) {
           setAlerts(activeAlerts);
         }
+        if (scheduleList) {
+          setSchedules(scheduleList);
+        }
       } catch (error) {
         const message =
           error instanceof Error
@@ -401,7 +421,7 @@ export function IoTProvider({ children }: PropsWithChildren) {
     [applyStatusesSnapshot, updateConnectionStatus],
   );
 
-  // Hydrate persisted API URL (F-1) + manage AppState background pause (F-7)
+  // Hydrate persisted API URL & API Key (F-1) + manage AppState background pause (F-7)
   useEffect(() => {
     let mounted = true;
     void hydrateApiBaseUrl().then((resolvedUrl) => {
@@ -409,6 +429,7 @@ export function IoTProvider({ children }: PropsWithChildren) {
         return;
       }
       setApiBaseUrlState(resolvedUrl);
+      setApiKeyState(getApiKey());
       void syncWithBackend({ force: true });
     });
 
@@ -469,9 +490,13 @@ export function IoTProvider({ children }: PropsWithChildren) {
   }, [updateConnectionStatus]);
 
   const updateApiBaseUrl = useCallback(
-    async (url: string): Promise<ConnectionTestResult> => {
+    async (url: string, nextApiKey?: string): Promise<ConnectionTestResult> => {
       const normalized = await setApiBaseUrl(url);
       setApiBaseUrlState(normalized);
+      if (nextApiKey !== undefined) {
+        const savedKey = await setApiKey(nextApiKey);
+        setApiKeyState(savedKey);
+      }
       updateConnectionStatus('CONNECTING');
       const result = await testConnection();
       if (result.ok) {
@@ -531,6 +556,49 @@ export function IoTProvider({ children }: PropsWithChildren) {
       // ignore
     }
   }, []);
+
+  const addSchedule = useCallback(
+    async (payload: CreateSchedulePayload): Promise<DeviceScheduleItem> => {
+      const created = await createSchedule({
+        roomId: DEFAULT_ROOM_ID,
+        ...payload,
+      });
+      setSchedules((prev) => [created, ...prev]);
+      return created;
+    },
+    [],
+  );
+
+  const toggleScheduleEnabled = useCallback(
+    async (id: number, enabled: boolean) => {
+      setSchedules((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, enabled } : item)),
+      );
+      try {
+        const updated = await toggleSchedule(id, enabled);
+        setSchedules((prev) =>
+          prev.map((item) => (item.id === id ? updated : item)),
+        );
+      } catch (error) {
+        await syncWithBackend({ force: true });
+        throw error;
+      }
+    },
+    [syncWithBackend],
+  );
+
+  const removeSchedule = useCallback(
+    async (id: number) => {
+      setSchedules((prev) => prev.filter((item) => item.id !== id));
+      try {
+        await deleteSchedule(id);
+      } catch (error) {
+        await syncWithBackend({ force: true });
+        throw error;
+      }
+    },
+    [syncWithBackend],
+  );
 
   const clearHistory = useCallback(async () => {
     if (connectionStatusRef.current !== 'ONLINE') {
@@ -709,10 +777,12 @@ export function IoTProvider({ children }: PropsWithChildren) {
       devices,
       availability,
       alerts,
+      schedules,
       systemConfig,
       historyLogs,
       targetHumidity: systemConfig.targetHumidity,
       apiBaseUrl,
+      apiKey,
       healthInfo,
       lastSyncError,
       refreshData,
@@ -721,6 +791,9 @@ export function IoTProvider({ children }: PropsWithChildren) {
       setTargetHumidity,
       saveSystemConfig,
       dismissAlert,
+      addSchedule,
+      toggleScheduleEnabled,
+      removeSchedule,
       setLightOn,
       setFanOn,
       setFanSpeed,
@@ -736,9 +809,11 @@ export function IoTProvider({ children }: PropsWithChildren) {
       devices,
       availability,
       alerts,
+      schedules,
       systemConfig,
       historyLogs,
       apiBaseUrl,
+      apiKey,
       healthInfo,
       lastSyncError,
       refreshData,
@@ -747,6 +822,9 @@ export function IoTProvider({ children }: PropsWithChildren) {
       setTargetHumidity,
       saveSystemConfig,
       dismissAlert,
+      addSchedule,
+      toggleScheduleEnabled,
+      removeSchedule,
       setLightOn,
       setFanOn,
       setFanSpeed,

@@ -99,3 +99,36 @@ export type AIChatMessage = {
   source?: 'openai' | 'local';
   isError?: boolean;
 };
+
+export type DeviceScheduleItem = {
+  id: number;
+  name: string;
+  deviceId: string;
+  roomId: string;
+  type: 'light' | 'fan' | string;
+  command: 'ON' | 'OFF' | 'SET_SPEED' | string;
+  speed?: number | null;
+  scheduleType: 'DAILY' | 'ONCE';
+  timeOfDay?: string | null;
+  daysOfWeek?: string | null;
+  executeAt?: string | null;
+  enabled: boolean;
+  timezone?: string;
+  lastExecutedAt?: string | null;
+  lastExecutionStatus?: string | null;
+  createdAt?: string | null;
+};
+
+export type CreateSchedulePayload = {
+  name?: string;
+  deviceId: 'lamp1' | 'fan1' | string;
+  roomId?: string;
+  type?: 'light' | 'fan';
+  command: 'ON' | 'OFF' | 'SET_SPEED';
+  speed?: 0 | 1 | 2 | 3;
+  scheduleType: 'DAILY' | 'ONCE';
+  timeOfDay?: string;
+  daysOfWeek?: string;
+  delayMinutes?: number;
+  executeAt?: string;
+};

@@ -112,9 +112,9 @@
 ### [ ] B-11. Dọn dữ liệu cũ (retention)
 - Thêm job `@Scheduled` xóa dữ liệu cảm biến cũ hơn N ngày (ví dụ 30 ngày), hoặc gộp thành trung bình theo giờ.
 
-### [ ] B-12. Hẹn giờ bật/tắt thiết bị (✨ tính năng mới)
-- API tạo lịch: "Bật đèn lúc 18:00", "Tắt quạt sau 30 phút".
-- Dùng `@Scheduled` hoặc `TaskScheduler`. Đây là tính năng phổ biến của nhà thông minh, demo dễ thấy.
+### [x] B-12. Hẹn giờ bật/tắt thiết bị (✨ tính năng mới)
+- API tạo lịch: "Bật đèn lúc 18:00" (`DAILY`), "Tắt quạt sau 30 phút" (`ONCE`) qua `/api/schedules` (`DeviceScheduleEntity`, `DeviceScheduleService`, `DeviceScheduleController`).
+- Dùng `@Scheduled` chạy định kỳ theo múi giờ `Asia/Ho_Chi_Minh`, có giao diện tạo/bật/tắt/xóa lịch ngay trong màn **Thiết bị** của App.
 
 ### [ ] B-13. Tài liệu API tự động (Swagger / OpenAPI)
 - Thêm `springdoc-openapi` để có trang `/swagger-ui.html`, vừa tiện cho Thành viên 2 vừa có ảnh đẹp đưa vào báo cáo.
@@ -124,18 +124,11 @@
 ## 1.3 Bảo mật
 
 - [x] 🐞 Xóa mật khẩu MySQL `Hung1092004` đang để làm giá trị mặc định trong `application.properties` trước khi đưa code lên Git (chỉ truyền qua biến môi trường `DB_PASSWORD`).
-- [ ] Bật username/password cho Mosquitto:
-  ```conf
-  listener 1883 0.0.0.0
-  allow_anonymous false
-  password_file C:\mosquitto\passwd
-  ```
-  ```powershell
-  mosquitto_passwd -c C:\mosquitto\passwd smarthome
-  ```
-  Sau đó đặt `MQTT_USERNAME` / `MQTT_PASSWORD` cho backend và nạp cùng thông tin vào firmware.
-- [x] Thêm API key đơn giản cho REST API (header `X-API-Key`), hoặc đăng nhập JWT nếu muốn làm đầy đủ.
-- [ ] Giới hạn tần suất gọi `/api/ai/chat` (rate limit) để tránh tốn quota khi dùng API key thật.
+- [x] Bật username/password cho Mosquitto:
+  - Chạy script tự động trên Windows: `.\scripts\setup-mosquitto-auth.ps1 -Username smarthome -Password "<mat-khau>"`, hoặc dùng **Docker Compose** (tự tạo `passwd` từ `MQTT_USERNAME`/`MQTT_PASSWORD` trong `.env.docker`).
+  - Sau đó đặt `MQTT_USERNAME` / `MQTT_PASSWORD` cho backend (`.env`) và nạp cùng thông tin vào firmware.
+- [x] Thêm API key đơn giản cho REST API (header `X-API-Key`, nhập trực tiếp được trong tab **Cài đặt** của App).
+- [x] Giới hạn tần suất gọi `/api/ai/chat` (rate limit `AiRateLimitFilter`, mặc định `20 req/phút/IP`, trả HTTP `429` + `Retry-After`).
 - [ ] Thu hẹp danh sách CORS khi demo xong (hiện đang mở cho toàn bộ dải `192.168.*`, `10.*`, `172.*`).
 
 ---
@@ -217,8 +210,8 @@ Bấm bật/tắt đèn, quạt trên app, kiểm tra simulator nhận lệnh v�
 - Nên `git init`, commit trước khi sửa tiếp để có thể quay lại phiên bản ổn định.
 - Kiểm tra `.gitignore` đã loại trừ: `target/`, `logs/`, `data/`, `.venv/`, `node_modules/`, `.env`, `.expo/`.
 
-### [ ] T-5. Docker Compose
-- Gói MySQL + Mosquitto + backend vào `docker-compose.yml` để dựng toàn bộ hệ thống bằng 1 lệnh trên máy demo / máy giảng viên.
+### [x] T-5. Docker Compose
+- Đã gói MySQL 8 + Mosquitto (hỗ trợ tự bật auth username/password) + Spring Boot Backend vào `docker-compose.yml` + `.env.docker.example` để dựng toàn bộ hệ thống bằng 1 lệnh.
 
 ### [ ] T-6. CI tự động
 - GitHub Actions chạy `mvnw test` cho backend và `npx tsc --noEmit` cho frontend mỗi lần push.

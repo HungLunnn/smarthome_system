@@ -1,0 +1,10 @@
+target/
+logs/
+data/
+.venv/
+.env
+.env.local
+scripts/__pycache__/
+*.log
+.idea/
+.vscode/

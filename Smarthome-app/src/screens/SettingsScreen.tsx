@@ -21,6 +21,7 @@ export default function SettingsScreen() {
   const {
     connectionStatus,
     apiBaseUrl,
+    apiKey,
     healthInfo,
     lastSyncError,
     systemConfig,
@@ -32,6 +33,7 @@ export default function SettingsScreen() {
   } = useIoT();
 
   const [urlInput, setUrlInput] = useState(apiBaseUrl);
+  const [apiKeyInput, setApiKeyInput] = useState(apiKey);
   const [isTesting, setIsTesting] = useState(false);
   const [isPushingTelemetry, setIsPushingTelemetry] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
@@ -52,6 +54,10 @@ export default function SettingsScreen() {
   }, [apiBaseUrl]);
 
   useEffect(() => {
+    setApiKeyInput(apiKey);
+  }, [apiKey]);
+
+  useEffect(() => {
     setAutoCooling(systemConfig.autoCoolingEnabled);
     setFanTempInput(String(systemConfig.autoFanTempThreshold));
     setAlertTempInput(String(systemConfig.alertHighTempThreshold));
@@ -63,7 +69,7 @@ export default function SettingsScreen() {
   const handleSaveUrl = async () => {
     setIsTesting(true);
     try {
-      const result = await updateApiBaseUrl(urlInput);
+      const result = await updateApiBaseUrl(urlInput, apiKeyInput);
       if (result.ok) {
         showAlert(
           'Kết nối thành công',
@@ -232,6 +238,23 @@ export default function SettingsScreen() {
           />
           <Text style={styles.helperText}>
             Web/iOS: http://localhost:8090 · Android Emulator: http://10.0.2.2:8090 · Điện thoại thật: http://&lt;IP-LAN&gt;:8090
+          </Text>
+
+          <Text style={[styles.fieldLabel, { marginTop: 12 }]}>
+            Mã bảo mật API Key (X-API-Key, tùy chọn)
+          </Text>
+          <TextInput
+            value={apiKeyInput}
+            onChangeText={setApiKeyInput}
+            placeholder="Để trống nếu backend chưa bật APP_API_KEY"
+            placeholderTextColor={COLORS.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+            style={styles.urlInput}
+          />
+          <Text style={styles.helperText}>
+            Điền khớp biến APP_API_KEY trên Backend để bảo vệ API khi demo qua mạng Wi-Fi.
           </Text>
 
           <View style={styles.buttonRow}>

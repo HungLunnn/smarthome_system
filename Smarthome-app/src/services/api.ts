@@ -2,8 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import type {
+  CreateSchedulePayload,
   DeviceAlertItem,
   DeviceAvailabilityInfo,
+  DeviceScheduleItem,
   SensorSummaryData,
   SystemConfigState,
 } from '../types/iot';
@@ -117,6 +119,7 @@ export class ApiError extends Error {
 }
 
 const STORAGE_KEY = 'smarthome_api_base_url';
+const STORAGE_API_KEY = 'smarthome_api_key';
 
 function normalizeBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -140,23 +143,52 @@ export function getEnvDefaultBaseUrl(): string {
   return 'http://localhost:8090';
 }
 
-function getOptionalApiKey(): string | undefined {
-  const key = process.env.EXPO_PUBLIC_API_KEY?.trim();
-  return key || undefined;
+function getEnvDefaultApiKey(): string {
+  return process.env.EXPO_PUBLIC_API_KEY?.trim() ?? '';
 }
 
 let currentApiBaseUrl = getEnvDefaultBaseUrl();
+let currentApiKey = getEnvDefaultApiKey();
+
+function getOptionalApiKey(): string | undefined {
+  const key = currentApiKey.trim();
+  return key || undefined;
+}
 
 export async function hydrateApiBaseUrl(): Promise<string> {
   try {
-    const stored = await AsyncStorage.getItem(STORAGE_KEY);
-    if (stored && stored.trim()) {
-      currentApiBaseUrl = normalizeBaseUrl(stored);
+    const [storedUrl, storedKey] = await Promise.all([
+      AsyncStorage.getItem(STORAGE_KEY),
+      AsyncStorage.getItem(STORAGE_API_KEY),
+    ]);
+    if (storedUrl && storedUrl.trim()) {
+      currentApiBaseUrl = normalizeBaseUrl(storedUrl);
+    }
+    if (storedKey !== null) {
+      currentApiKey = storedKey.trim();
     }
   } catch {
     // ignore storage read errors
   }
   return currentApiBaseUrl;
+}
+
+export function getApiKey(): string {
+  return currentApiKey;
+}
+
+export async function setApiKey(apiKey: string): Promise<string> {
+  currentApiKey = apiKey.trim();
+  try {
+    if (currentApiKey) {
+      await AsyncStorage.setItem(STORAGE_API_KEY, currentApiKey);
+    } else {
+      await AsyncStorage.removeItem(STORAGE_API_KEY);
+    }
+  } catch {
+    // ignore storage write errors
+  }
+  return currentApiKey;
 }
 
 export function getApiBaseUrl(): string {
@@ -403,5 +435,50 @@ export function acknowledgeAlert(id: number): Promise<DeviceAlertItem> {
     `/api/alerts/${encodeURIComponent(String(id))}/ack`,
     { method: 'POST' },
     5000,
+  );
+}
+
+export function fetchSchedules(): Promise<DeviceScheduleItem[]> {
+  return requestJson<DeviceScheduleItem[]>(
+    '/api/schedules',
+    { method: 'GET' },
+    6000,
+  );
+}
+
+export function createSchedule(
+  payload: CreateSchedulePayload,
+): Promise<DeviceScheduleItem> {
+  return requestJson<DeviceScheduleItem>(
+    '/api/schedules',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    6000,
+  );
+}
+
+export function toggleSchedule(
+  id: number,
+  enabled: boolean,
+): Promise<DeviceScheduleItem> {
+  return requestJson<DeviceScheduleItem>(
+    `/api/schedules/${encodeURIComponent(String(id))}/toggle`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    },
+    6000,
+  );
+}
+
+export function deleteSchedule(
+  id: number,
+): Promise<{ status: string; id: number; timestamp: string }> {
+  return requestJson<{ status: string; id: number; timestamp: string }>(
+    `/api/schedules/${encodeURIComponent(String(id))}`,
+    { method: 'DELETE' },
+    6000,
   );
 }
