@@ -1,30 +1,67 @@
 package com.smarthome.smarthomebacked.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smarthome.smarthomebacked.dto.DeviceAvailabilityDto;
 import com.smarthome.smarthomebacked.dto.DeviceStatusDto;
 import com.smarthome.smarthomebacked.dto.SystemConfigDto;
 import com.smarthome.smarthomebacked.service.ai.AiPromptTemplate;
 import com.smarthome.smarthomebacked.service.ai.AiProviderAdapter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class AiChatService {
 
-    public record AiReply(String answer, String source, String fallbackReason) {}
+    public record AiReply(
+            String answer,
+            String source,
+            String fallbackReason,
+            List<Map<String, Object>> pendingActions
+    ) {
+        public AiReply(String answer, String source, String fallbackReason) {
+            this(answer, source, fallbackReason, List.of());
+        }
+    }
+
+    private static final Pattern DELAY_MIN_PATTERN = Pattern.compile("sau\\s+(\\d{1,4})\\s*(phut|p\\b)");
+    private static final Pattern TIME_HHMM_PATTERN = Pattern.compile("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b");
+    private static final Pattern SPEED_PATTERN = Pattern.compile("(?:muc|so|cap|toc do|level)\\s*([1-3])");
+    private static final Pattern TEMP_THRESHOLD_PATTERN = Pattern.compile("(\\d{2}(?:\\.\\d)?)\\s*(?:do|c\\b)");
 
     private final AiProviderAdapter providerAdapter;
     private final AiPromptTemplate promptTemplate;
     private final IntegrationMetricsService metricsService;
+    private final AiActionService aiActionService;
+    private final ObjectMapper objectMapper;
 
     public AiChatService(AiProviderAdapter providerAdapter,
                          AiPromptTemplate promptTemplate,
                          IntegrationMetricsService metricsService) {
+        this(providerAdapter, promptTemplate, metricsService, null, new ObjectMapper());
+    }
+
+    @Autowired
+    public AiChatService(AiProviderAdapter providerAdapter,
+                         AiPromptTemplate promptTemplate,
+                         IntegrationMetricsService metricsService,
+                         AiActionService aiActionService,
+                         ObjectMapper objectMapper) {
         this.providerAdapter = providerAdapter;
         this.promptTemplate = promptTemplate;
         this.metricsService = metricsService;
+        this.aiActionService = aiActionService;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
     public String answer(String question, Map<String, DeviceStatusDto> statuses) {
@@ -42,7 +79,7 @@ public class AiChatService {
         metricsService.recordAiRequest();
 
         if (!providerAdapter.isConfigured()) {
-            return new AiReply(localAnswer(question, statuses, config), "local", "AI_API_KEY not configured");
+            return buildLocalReply(question, statuses, config, "AI_API_KEY not configured");
         }
 
         String systemPrompt = promptTemplate.systemPrompt();
@@ -50,12 +87,217 @@ public class AiChatService {
         AiProviderAdapter.ProviderResult result = providerAdapter.complete(systemPrompt, userPrompt);
 
         if (result.success() && result.content() != null && !result.content().isBlank()) {
-            return new AiReply(result.content(), result.providerName(), null);
+            ParsedProviderResponse parsed = parseStructuredProviderResponse(result.content());
+            List<Map<String, Object>> rawActions = parsed.actions();
+            if (rawActions.isEmpty()) {
+                // Supplement with deterministic local intent detection if user clearly asked for a device action
+                rawActions = detectLocalIntentActions(question);
+            }
+            List<Map<String, Object>> staged = stageActions(rawActions);
+            return new AiReply(parsed.reply(), result.providerName(), null, staged);
         }
 
         String reason = result.errorReason() != null ? result.errorReason() : "Unknown provider error";
         metricsService.recordAiFallback(reason);
-        return new AiReply(localAnswer(question, statuses, config), "local", reason);
+        return buildLocalReply(question, statuses, config, reason);
+    }
+
+    public AiProviderAdapter.ProviderResult transcribeVoice(String audioBase64, String mimeType) {
+        return providerAdapter.transcribeAudio(audioBase64, mimeType);
+    }
+
+    private AiReply buildLocalReply(String question,
+                                    Map<String, DeviceStatusDto> statuses,
+                                    SystemConfigDto config,
+                                    String fallbackReason) {
+        List<Map<String, Object>> detectedRaw = detectLocalIntentActions(question);
+        List<Map<String, Object>> staged = stageActions(detectedRaw);
+
+        if (!staged.isEmpty()) {
+            StringBuilder sb = new StringBuilder("Tôi đã chuẩn bị yêu cầu điều khiển cho bạn:\n");
+            for (Map<String, Object> action : staged) {
+                sb.append("• ").append(action.get("summary")).append("\n");
+            }
+            sb.append("Vui lòng bấm \"Xác nhận\" bên dưới để hệ thống thực thi an toàn.");
+            return new AiReply(sb.toString().trim(), "local", fallbackReason, staged);
+        }
+
+        return new AiReply(localAnswer(question, statuses, config), "local", fallbackReason, List.of());
+    }
+
+    private List<Map<String, Object>> stageActions(List<Map<String, Object>> rawActions) {
+        if (aiActionService == null || rawActions == null || rawActions.isEmpty()) {
+            return List.of();
+        }
+        return aiActionService.proposeActions(rawActions);
+    }
+
+    private ParsedProviderResponse parseStructuredProviderResponse(String rawContent) {
+        String cleaned = rawContent.trim();
+        if (cleaned.startsWith("```")) {
+            cleaned = cleaned.replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", "").trim();
+        }
+
+        int jsonStart = cleaned.indexOf('{');
+        int jsonEnd = cleaned.lastIndexOf('}');
+        if (jsonStart >= 0 && jsonEnd > jsonStart) {
+            String candidate = cleaned.substring(jsonStart, jsonEnd + 1);
+            try {
+                JsonNode root = objectMapper.readTree(candidate);
+                if (root.isObject() && root.has("reply")) {
+                    String replyText = root.path("reply").asText("").trim();
+                    List<Map<String, Object>> actions = new ArrayList<>();
+                    JsonNode actionsNode = root.path("actions");
+                    if (actionsNode.isArray()) {
+                        for (JsonNode item : actionsNode) {
+                            if (item.isObject()) {
+                                actions.add(objectMapper.convertValue(item, new TypeReference<>() {}));
+                            }
+                        }
+                    }
+                    if (!replyText.isBlank()) {
+                        return new ParsedProviderResponse(replyText, actions);
+                    }
+                }
+            } catch (Exception ignored) {
+                // fall back to treating response as plain text
+            }
+        }
+        return new ParsedProviderResponse(rawContent.trim(), List.of());
+    }
+
+    /**
+     * Deterministic Vietnamese command/intent parser (works offline or when AI_API_KEY is unset).
+     * Never executes directly; returns action specs to be staged as PENDING_CONFIRMATION.
+     */
+    List<Map<String, Object>> detectLocalIntentActions(String question) {
+        if (question == null || question.isBlank()) {
+            return List.of();
+        }
+        String norm = normalizeVietnamese(question);
+        List<Map<String, Object>> actions = new ArrayList<>();
+
+        // Ignore pure status questions like "đèn và quạt đang bật hay tắt?"
+        boolean isPureQuestion = (norm.contains("hay tat") || norm.contains("dang bat hay")
+                || norm.contains("co dang") || norm.contains("trang thai") || norm.contains("bao nhieu"))
+                && !norm.contains("giup") && !norm.contains("hay bat") && !norm.contains("hen");
+        if (isPureQuestion) {
+            return List.of();
+        }
+
+        boolean wantsTurnOn = norm.contains("bat ") || norm.contains("mo ") || norm.startsWith("bat") || norm.startsWith("mo ");
+        boolean wantsTurnOff = norm.contains("tat ") || norm.contains("ngung ") || norm.contains("dung ") || norm.startsWith("tat");
+        boolean mentionsLight = norm.contains("den") || norm.contains("lamp") || norm.contains("light");
+        boolean mentionsFan = norm.contains("quat") || norm.contains("fan");
+        boolean mentionsAutoCooling = norm.contains("lam mat tu dong") || norm.contains("auto cooling") || norm.contains("tu dong lam mat");
+
+        // 1. Check schedule / countdown intent first
+        Matcher delayMatcher = DELAY_MIN_PATTERN.matcher(norm);
+        Matcher timeMatcher = TIME_HHMM_PATTERN.matcher(norm);
+        boolean isScheduleIntent = norm.contains("hen") || norm.contains("lich") || delayMatcher.find() || timeMatcher.find();
+
+        if (isScheduleIntent && (mentionsLight || mentionsFan) && (wantsTurnOn || wantsTurnOff)) {
+            delayMatcher.reset();
+            timeMatcher.reset();
+            String deviceId = mentionsFan ? "fan1" : "lamp1";
+            String command = wantsTurnOff && !wantsTurnOn ? "OFF" : "ON";
+            Integer speed = extractSpeed(norm);
+            if ("fan1".equals(deviceId) && "ON".equals(command) && speed != null) {
+                command = "SET_SPEED";
+            }
+
+            if (delayMatcher.find()) {
+                int mins = Integer.parseInt(delayMatcher.group(1));
+                Map<String, Object> sched = new LinkedHashMap<>();
+                sched.put("actionType", "CREATE_SCHEDULE");
+                sched.put("deviceId", deviceId);
+                sched.put("command", command);
+                if (speed != null) {
+                    sched.put("speed", speed);
+                }
+                sched.put("scheduleType", "ONCE");
+                sched.put("delayMinutes", mins);
+                actions.add(sched);
+                return actions;
+            }
+            if (timeMatcher.find()) {
+                String hh = String.format("%02d", Integer.parseInt(timeMatcher.group(1)));
+                String mm = timeMatcher.group(2);
+                Map<String, Object> sched = new LinkedHashMap<>();
+                sched.put("actionType", "CREATE_SCHEDULE");
+                sched.put("deviceId", deviceId);
+                sched.put("command", command);
+                if (speed != null) {
+                    sched.put("speed", speed);
+                }
+                sched.put("scheduleType", "DAILY");
+                sched.put("timeOfDay", hh + ":" + mm);
+                actions.add(sched);
+                return actions;
+            }
+        }
+
+        // 2. Check Auto-Cooling config intent
+        if (mentionsAutoCooling && (wantsTurnOn || wantsTurnOff)) {
+            Map<String, Object> cfg = new LinkedHashMap<>();
+            cfg.put("actionType", "UPDATE_CONFIG");
+            cfg.put("autoCoolingEnabled", !wantsTurnOff || wantsTurnOn);
+            Matcher tempMatcher = TEMP_THRESHOLD_PATTERN.matcher(norm);
+            if (tempMatcher.find()) {
+                cfg.put("autoFanTempThreshold", Double.parseDouble(tempMatcher.group(1)));
+            }
+            actions.add(cfg);
+            return actions;
+        }
+
+        // 3. Direct light / fan command intents
+        if (mentionsLight && (wantsTurnOn || wantsTurnOff)) {
+            String cmd = (wantsTurnOff && !wantsTurnOn) ? "OFF" : "ON";
+            actions.add(Map.of(
+                    "actionType", "DEVICE_COMMAND",
+                    "deviceId", "lamp1",
+                    "command", cmd
+            ));
+        }
+
+        Integer speed = extractSpeed(norm);
+        if (mentionsFan && (wantsTurnOn || wantsTurnOff || speed != null)) {
+            if (wantsTurnOff && !wantsTurnOn && speed == null) {
+                actions.add(Map.of(
+                        "actionType", "DEVICE_COMMAND",
+                        "deviceId", "fan1",
+                        "command", "OFF",
+                        "speed", 0
+                ));
+            } else {
+                int resolvedSpeed = speed != null ? speed : 1;
+                actions.add(Map.of(
+                        "actionType", "DEVICE_COMMAND",
+                        "deviceId", "fan1",
+                        "command", speed != null ? "SET_SPEED" : "ON",
+                        "speed", resolvedSpeed
+                ));
+            }
+        }
+
+        return actions;
+    }
+
+    private Integer extractSpeed(String norm) {
+        Matcher matcher = SPEED_PATTERN.matcher(norm);
+        if (matcher.find()) {
+            return Integer.parseInt(matcher.group(1));
+        }
+        return null;
+    }
+
+    private String normalizeVietnamese(String input) {
+        String normalized = Normalizer.normalize(input, Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'D')
+                .toLowerCase(Locale.ROOT);
+        return normalized.replaceAll("\\s+", " ").trim();
     }
 
     private String localAnswer(String question, Map<String, DeviceStatusDto> statuses, SystemConfigDto config) {
@@ -118,72 +360,70 @@ public class AiChatService {
     }
 
     private void appendTemperatureInfo(StringBuilder sb, DeviceStatusDto temp) {
-        if (temp == null || temp.getValue() == null) {
-            sb.append("• Nhiệt độ: Chưa có dữ liệu từ cảm biến.\n");
-            return;
+        if (temp != null && temp.getValue() != null) {
+            double v = temp.getValue();
+            String label = v < 20 ? "lạnh" : (v <= 27 ? "lý tưởng" : (v > 29 ? "nóng" : "bình thường"));
+            sb.append(String.format(Locale.ROOT, "• Nhiệt độ hiện tại: %.1f°C (%s).\n", v, label));
+        } else {
+            sb.append("• Chưa có dữ liệu nhiệt độ từ cảm biến.\n");
         }
-        double t = temp.getValue();
-        String assessment = t < 20 ? "khá lạnh" : (t <= 27 ? "lý tưởng" : (t <= 29 ? "hơi ấm" : "nóng"));
-        sb.append(String.format(Locale.ROOT, "• Nhiệt độ: %.1f°C (%s).\n", t, assessment));
     }
 
     private void appendHumidityInfo(StringBuilder sb, DeviceStatusDto hum, SystemConfigDto config) {
-        if (hum == null || hum.getValue() == null) {
-            sb.append("• Độ ẩm: Chưa có dữ liệu từ cảm biến.\n");
-            return;
+        if (hum != null && hum.getValue() != null) {
+            double v = hum.getValue();
+            String label = v < 40 ? "hơi khô" : (v <= 65 ? "lý tưởng" : "ẩm cao");
+            String targetText = config != null && config.getTargetHumidity() != null
+                    ? String.format(Locale.ROOT, " (ngưỡng mục tiêu %d%%)", config.getTargetHumidity())
+                    : "";
+            sb.append(String.format(Locale.ROOT, "• Độ ẩm hiện tại: %.0f%% (%s)%s.\n", v, label, targetText));
+        } else {
+            sb.append("• Chưa có dữ liệu độ ẩm từ cảm biến.\n");
         }
-        double h = hum.getValue();
-        String assessment = h < 40 ? "khô" : (h <= 65 ? "lý tưởng" : "ẩm cao");
-        String targetNote = (config != null && config.getTargetHumidity() != null)
-                ? " · Mục tiêu: " + config.getTargetHumidity() + "%"
-                : "";
-        sb.append(String.format(Locale.ROOT, "• Độ ẩm: %.0f%% (%s%s).\n", h, assessment, targetNote));
     }
 
     private void appendLightInfo(StringBuilder sb, DeviceStatusDto light) {
-        if (light == null) {
-            sb.append("• Đèn: Chưa ghi nhận trạng thái.\n");
-            return;
+        if (light != null && light.getStatus() != null) {
+            boolean on = "ON".equalsIgnoreCase(light.getStatus());
+            sb.append("• Đèn phòng khách: ").append(on ? "Đang bật" : "Đang tắt").append(".\n");
+        } else {
+            sb.append("• Đèn phòng khách: chưa ghi nhận trạng thái.\n");
         }
-        boolean isOn = "ON".equalsIgnoreCase(light.getStatus());
-        sb.append("• Đèn (").append(light.getDeviceId()).append("): ")
-                .append(isOn ? "Đang bật" : "Đang tắt").append(".\n");
     }
 
     private void appendFanInfo(StringBuilder sb, DeviceStatusDto fan) {
-        if (fan == null) {
-            sb.append("• Quạt: Chưa ghi nhận trạng thái.\n");
-            return;
+        if (fan != null && fan.getStatus() != null) {
+            boolean on = "ON".equalsIgnoreCase(fan.getStatus());
+            if (on) {
+                int speed = fan.getValue() != null ? (int) Math.round(fan.getValue()) : 1;
+                sb.append("• Quạt gió: Đang bật ở mức ").append(Math.max(1, speed)).append(".\n");
+            } else {
+                sb.append("• Quạt gió: Đang tắt.\n");
+            }
+        } else {
+            sb.append("• Quạt gió: chưa ghi nhận trạng thái.\n");
         }
-        boolean isOn = "ON".equalsIgnoreCase(fan.getStatus());
-        int speed = fan.getValue() == null ? (isOn ? 1 : 0) : (int) Math.round(fan.getValue());
-        sb.append("• Quạt (").append(fan.getDeviceId()).append("): ")
-                .append(isOn ? "Đang bật ở mức " + Math.max(1, speed) : "Đang tắt").append(".\n");
     }
 
-    private void appendAdvice(StringBuilder sb, DeviceStatusDto temp, DeviceStatusDto hum,
-                              DeviceStatusDto light, DeviceStatusDto fan, SystemConfigDto config) {
+    private void appendAdvice(StringBuilder sb,
+                              DeviceStatusDto temp,
+                              DeviceStatusDto hum,
+                              DeviceStatusDto light,
+                              DeviceStatusDto fan,
+                              SystemConfigDto config) {
         boolean fanOn = fan != null && "ON".equalsIgnoreCase(fan.getStatus());
         boolean lightOn = light != null && "ON".equalsIgnoreCase(light.getStatus());
-        double hotThreshold = (config != null && config.getAutoFanTempThreshold() != null)
-                ? config.getAutoFanTempThreshold()
-                : 29.0;
-        int highHumThreshold = (config != null && config.getAlertHighHumidityThreshold() != null)
-                ? config.getAlertHighHumidityThreshold()
-                : 70;
+        double autoFanThreshold = config != null && config.getAutoFanTempThreshold() != null
+                ? config.getAutoFanTempThreshold() : 29.0;
 
-        if (temp != null && temp.getValue() != null && temp.getValue() > hotThreshold && !fanOn) {
-            sb.append(String.format(Locale.ROOT,
-                    "💡 Gợi ý: Phòng đang nóng (>%.1f°C), bạn nên bật quạt mức 2 hoặc 3 để làm mát.\n", hotThreshold));
-        } else if (temp != null && temp.getValue() != null && temp.getValue() < 22 && fanOn) {
-            sb.append("💡 Gợi ý: Nhiệt độ đang mát (<22°C), bạn có thể tắt quạt để tiết kiệm điện.\n");
-        } else if (hum != null && hum.getValue() != null && hum.getValue() > highHumThreshold && !fanOn) {
-            sb.append("💡 Gợi ý: Độ ẩm cao (>").append(highHumThreshold)
-                    .append("%), nên bật quạt thông gió giúp không khí khô thoáng.\n");
-        } else if (lightOn && fanOn) {
-            sb.append("💡 Gợi ý: Cả đèn và quạt đều đang bật — hãy tắt bớt thiết bị khi rời phòng để tiết kiệm điện.\n");
-        } else {
-            sb.append("💡 Môi trường và thiết bị trong nhà đang ở trạng thái ổn định.\n");
+        if (temp != null && temp.getValue() != null && temp.getValue() > autoFanThreshold && !fanOn) {
+            sb.append("• Gợi ý: Phòng đang nóng, bạn có thể nói \"Bật quạt mức 2\" để làm mát.\n");
+        } else if (lightOn && temp != null && temp.getValue() != null && temp.getValue() <= 27) {
+            sb.append("• Gợi ý: Nếu không có người trong phòng, hãy tắt đèn để tiết kiệm điện.\n");
+        } else if (hum != null && hum.getValue() != null && hum.getValue() > 75 && !fanOn) {
+            sb.append("• Gợi ý: Độ ẩm khá cao, nên bật quạt thông gió để tránh ẩm mốc.\n");
         }
     }
+
+    private record ParsedProviderResponse(String reply, List<Map<String, Object>> actions) {}
 }

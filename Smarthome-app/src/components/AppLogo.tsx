@@ -1,6 +1,6 @@
 import { Image, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS } from '../constants/theme';
+import { useTheme } from '../context/ThemeContext';
 
 type AppLogoProps = {
   size?: 'small' | 'medium' | 'large';
@@ -8,15 +8,16 @@ type AppLogoProps = {
 };
 
 const LOGO_SIZES = {
-  small: 32,
+  small: 30,
   medium: 56,
-  large: 112,
+  large: 100,
 } as const;
 
 export default function AppLogo({
   size = 'medium',
   showTitle = false,
 }: AppLogoProps) {
+  const { theme } = useTheme();
   const imageSize = LOGO_SIZES[size];
 
   return (
@@ -25,12 +26,18 @@ export default function AppLogo({
         source={require('../../assets/logo.png')}
         style={[
           styles.image,
-          { width: imageSize, height: imageSize, borderRadius: imageSize * 0.16 },
+          {
+            width: imageSize,
+            height: imageSize,
+            borderRadius: imageSize * 0.22,
+          },
         ]}
         resizeMode="contain"
         accessibilityLabel="Logo SmartHome IoT"
       />
-      {showTitle && <Text style={styles.title}>SmartHome</Text>}
+      {showTitle && (
+        <Text style={[styles.title, { color: theme.text }]}>SmartHome</Text>
+      )}
     </View>
   );
 }
@@ -45,7 +52,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   title: {
-    color: COLORS.text,
     fontSize: 16,
     fontWeight: '700',
   },

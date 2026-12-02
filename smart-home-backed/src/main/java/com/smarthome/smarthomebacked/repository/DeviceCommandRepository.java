@@ -14,4 +14,6 @@ public interface DeviceCommandRepository extends JpaRepository<DeviceCommandEnti
     List<DeviceCommandEntity> findByDeliveryStateAndSentAtBefore(String deliveryState, Instant cutoff);
 
     List<DeviceCommandEntity> findAllByOrderBySentAtDesc(Pageable pageable);
+
+    long deleteBySentAtBefore(Instant cutoff);
 }

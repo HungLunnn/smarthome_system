@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,21 +11,26 @@ import {
   Switch,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {
+  AnimatedFanIcon,
+  GlassCard,
+  LiquidBackground,
+} from '../components/LiquidGlass';
+import type { AppTheme } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
-import { COLORS } from '../constants/theme';
+import { useTheme } from '../context/ThemeContext';
+import { playTapFeedback, playToggleFeedback } from '../utils/sound';
 
 type DetailType = 'temperature' | 'humidity' | 'light' | 'fan';
 
 const FAN_SPEEDS = [
-  { speed: 1, title: 'Mức 1', description: 'Nhẹ' },
-  { speed: 2, title: 'Mức 2', description: 'Vừa' },
-  { speed: 3, title: 'Mức 3', description: 'Mạnh' },
+  { speed: 1, title: 'Mức 1', short: '1', description: 'Nhẹ' },
+  { speed: 2, title: 'Mức 2', short: '2', description: 'Vừa' },
+  { speed: 3, title: 'Mức 3', short: '3', description: 'Mạnh' },
 ] as const;
 
 function getTemperatureLabel(temperature: number) {
@@ -37,7 +43,7 @@ function getTemperatureLabel(temperature: number) {
   if (temperature > 29) {
     return 'Nóng';
   }
-  return 'Bình thường';
+  return 'Ổn định';
 }
 
 function getHumidityLabel(humidity: number) {
@@ -47,7 +53,20 @@ function getHumidityLabel(humidity: number) {
   if (humidity <= 65) {
     return 'Lý tưởng';
   }
-  return 'Ẩm ướt';
+  return 'Ẩm cao';
+}
+
+function getRoomComfortSummary(temperature: number, humidity: number) {
+  if (temperature > 29) {
+    return 'Phòng hơi nóng · Nên bật quạt';
+  }
+  if (humidity > 70) {
+    return 'Độ ẩm cao · Nên lưu thông gió';
+  }
+  if (temperature >= 24 && temperature <= 27 && humidity >= 40 && humidity <= 65) {
+    return 'Môi trường đang ở ngưỡng lý tưởng';
+  }
+  return 'Không gian ổn định và dễ chịu';
 }
 
 type StepperProps = {
@@ -56,6 +75,7 @@ type StepperProps = {
   unit: string;
   minimum: number;
   maximum: number;
+  theme: AppTheme;
   onChange: (value: number) => void;
 };
 
@@ -65,26 +85,34 @@ function Stepper({
   unit,
   minimum,
   maximum,
+  theme,
   onChange,
 }: StepperProps) {
   return (
-    <View style={styles.stepperCard}>
-      <Text style={styles.stepperLabel}>{label}</Text>
+    <GlassCard style={styles.stepperCard} radius={20}>
+      <Text style={[styles.stepperLabel, { color: theme.text }]}>{label}</Text>
       <View style={styles.stepperControls}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Giảm ${label}`}
           disabled={value <= minimum}
-          onPress={() => onChange(Math.max(minimum, value - 1))}
+          onPress={() => {
+            playTapFeedback();
+            onChange(Math.max(minimum, value - 1));
+          }}
           style={({ pressed }) => [
             styles.stepButton,
-            value <= minimum && styles.disabledStepButton,
+            {
+              backgroundColor: theme.primarySoft,
+              borderColor: theme.primaryBorder,
+            },
+            value <= minimum && styles.disabledControl,
             pressed && value > minimum && styles.pressed,
           ]}
         >
-          <Ionicons name="remove" size={22} color={COLORS.primary} />
+          <Ionicons name="remove" size={22} color={theme.primary} />
         </Pressable>
-        <Text style={styles.stepValue}>
+        <Text style={[styles.stepValue, { color: theme.text }]}>
           {value}
           {unit}
         </Text>
@@ -92,20 +120,29 @@ function Stepper({
           accessibilityRole="button"
           accessibilityLabel={`Tăng ${label}`}
           disabled={value >= maximum}
-          onPress={() => onChange(Math.min(maximum, value + 1))}
+          onPress={() => {
+            playTapFeedback();
+            onChange(Math.min(maximum, value + 1));
+          }}
           style={({ pressed }) => [
             styles.stepButton,
-            value >= maximum && styles.disabledStepButton,
+            {
+              backgroundColor: theme.primarySoft,
+              borderColor: theme.primaryBorder,
+            },
+            value >= maximum && styles.disabledControl,
             pressed && value < maximum && styles.pressed,
           ]}
         >
-          <Ionicons name="add" size={22} color={COLORS.primary} />
+          <Ionicons name="add" size={22} color={theme.primary} />
         </Pressable>
       </View>
-      <Text style={styles.rangeHint}>
-        Có thể điều chỉnh từ {minimum}{unit} đến {maximum}{unit}
+      <Text style={[styles.rangeHint, { color: theme.textSecondary }]}>
+        Điều chỉnh từ {minimum}
+        {unit} đến {maximum}
+        {unit}
       </Text>
-    </View>
+    </GlassCard>
   );
 }
 
@@ -115,6 +152,7 @@ type AdviceRowProps = {
   description: string;
   color: string;
   backgroundColor: string;
+  theme: AppTheme;
 };
 
 function AdviceRow({
@@ -123,6 +161,7 @@ function AdviceRow({
   description,
   color,
   backgroundColor,
+  theme,
 }: AdviceRowProps) {
   return (
     <View style={styles.adviceRow}>
@@ -130,19 +169,25 @@ function AdviceRow({
         <Ionicons name={icon} size={19} color={color} />
       </View>
       <View style={styles.adviceCopy}>
-        <Text style={styles.adviceTitle}>{title}</Text>
-        <Text style={styles.adviceDescription}>{description}</Text>
+        <Text style={[styles.adviceTitle, { color: theme.text }]}>{title}</Text>
+        <Text style={[styles.adviceDescription, { color: theme.textSecondary }]}>
+          {description}
+        </Text>
       </View>
     </View>
   );
 }
 
 export default function DashboardScreen() {
+  const { theme } = useTheme();
   const {
     connectionStatus,
     sensorData,
     devices,
+    availability,
     alerts,
+    healthInfo,
+    systemConfig,
     historyLogs,
     targetHumidity,
     refreshData,
@@ -153,6 +198,7 @@ export default function DashboardScreen() {
     setFanOn,
     setFanSpeed,
   } = useIoT();
+
   const [refreshing, setRefreshing] = useState(false);
   const [activeDetail, setActiveDetail] = useState<DetailType | null>(null);
   const insets = useSafeAreaInsets();
@@ -172,278 +218,732 @@ export default function DashboardScreen() {
   const padTimePart = (value: number) => String(value).padStart(2, '0');
   const sensorUpdatedTime = `${padTimePart(updatedDate.getHours())}:${padTimePart(
     updatedDate.getMinutes(),
-  )}:${padTimePart(updatedDate.getSeconds())} - ${padTimePart(
-    updatedDate.getDate(),
-  )}/${padTimePart(updatedDate.getMonth() + 1)}/${updatedDate.getFullYear()}`;
+  )}`;
   const updatedTime = historyLogs[0]?.timestamp ?? sensorUpdatedTime;
-  const temperatureIsHot = sensorData.temperature > 29;
 
-  const closeDetail = () => setActiveDetail(null);
+  const temperatureIsHot = sensorData.temperature > 29;
+  const tempPercent = Math.min(
+    100,
+    Math.max(6, ((sensorData.temperature - 16) / 20) * 100),
+  );
+  const humPercent = Math.min(100, Math.max(6, sensorData.humidity));
+  const lightAvail = availability.lamp1;
+  const fanAvail = availability.fan1;
+
+  const openDetail = (type: DetailType) => {
+    playTapFeedback();
+    setActiveDetail(type);
+  };
+  const closeDetail = () => {
+    playTapFeedback();
+    setActiveDetail(null);
+  };
+
+  const handleToggleLight = (nextOn: boolean) => {
+    playToggleFeedback(nextOn);
+    void setLightOn(nextOn);
+  };
+
+  const handleToggleFan = (nextOn: boolean) => {
+    playToggleFeedback(nextOn);
+    void setFanOn(nextOn);
+  };
+
+  const handlePickFanSpeed = (speed: 1 | 2 | 3) => {
+    playTapFeedback();
+    void setFanSpeed(speed);
+  };
+
+  const webModalBlur: ViewStyle | Record<string, unknown> =
+    Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(32px) saturate(190%)',
+          WebkitBackdropFilter: 'blur(32px) saturate(190%)',
+        }
+      : {};
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={[]}>
+    <LiquidBackground>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 104 },
+        ]}
         contentInsetAdjustmentBehavior="never"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={COLORS.primary}
-            colors={[COLORS.primary]}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
           />
         }
       >
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>SMART HOME</Text>
-            <Text style={styles.title}>Tổng quan</Text>
-            <Text style={styles.subtitle}>Ngôi nhà của bạn hôm nay</Text>
-          </View>
-          <Pressable
-            accessibilityLabel="Đổi trạng thái kết nối Online hoặc Offline"
-            accessibilityRole="button"
-            onPress={toggleConnectionStatus}
-            style={[
-              styles.statusBadge,
-              isOnline ? styles.onlineBadge : styles.offlineBadge,
-            ]}
-          >
-            <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: isOnline ? COLORS.success : COLORS.danger },
-              ]}
-            />
-            <Text
-              style={[
-                styles.statusText,
-                { color: isOnline ? COLORS.success : COLORS.danger },
-              ]}
-            >
-              {isOnline
-                ? 'Đang kết nối'
-                : isConnecting
-                  ? 'Đang đồng bộ'
-                  : 'Mất kết nối'}
-            </Text>
-          </Pressable>
-        </View>
+        <View style={styles.responsiveColumn}>
+          {/* Compact Page Header */}
+          <View style={styles.topHeaderRow}>
+            <View style={styles.topHeaderCopy}>
+              <Text
+                numberOfLines={1}
+                style={[styles.eyebrow, { color: theme.primary }]}
+              >
+                {systemConfig.roomName.toUpperCase()}
+              </Text>
+              <Text style={[styles.heroTitle, { color: theme.text }]}>
+                Tổng quan
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.heroSubtitle, { color: theme.textSecondary }]}
+              >
+                {getRoomComfortSummary(
+                  sensorData.temperature,
+                  sensorData.humidity,
+                )}
+              </Text>
+            </View>
 
-        {alerts.length > 0 && (
-          <View style={styles.alertBanner}>
-            <Ionicons name="warning-outline" size={19} color={COLORS.danger} />
-            <Text style={styles.alertBannerText}>{alerts[0].message}</Text>
             <Pressable
+              accessibilityLabel="Đồng bộ lại kết nối Backend"
               accessibilityRole="button"
-              accessibilityLabel="Đóng cảnh báo"
-              onPress={() => void dismissAlert(alerts[0].id)}
-              style={styles.alertDismissButton}
+              onPress={() => {
+                playTapFeedback();
+                toggleConnectionStatus();
+              }}
+              style={({ pressed }) => [
+                styles.statusPill,
+                {
+                  backgroundColor: isOnline
+                    ? theme.successLight
+                    : theme.dangerLight,
+                  borderColor: isOnline
+                    ? theme.successBorder
+                    : theme.dangerBorder,
+                },
+                pressed && styles.pressed,
+              ]}
             >
-              <Ionicons name="close" size={16} color={COLORS.danger} />
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: isOnline ? theme.success : theme.danger,
+                  },
+                ]}
+              />
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.statusPillText,
+                  { color: isOnline ? theme.success : theme.danger },
+                ]}
+              >
+                {isOnline
+                  ? 'Trực tuyến'
+                  : isConnecting
+                    ? 'Đang kết nối'
+                    : 'Ngoại tuyến'}
+              </Text>
             </Pressable>
           </View>
-        )}
 
-        <Text style={styles.sectionTitle}>Môi trường trong nhà</Text>
-        <View style={styles.sensorRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Mở chi tiết nhiệt độ"
-            onPress={() => setActiveDetail('temperature')}
-            style={({ pressed }) => [
-              styles.sensorCard,
-              pressed && styles.pressedCard,
-            ]}
-          >
-            <View style={styles.sensorCardHeader}>
-              <View style={[styles.sensorIcon, styles.temperatureIcon]}>
+          {/* Slim Translucent System Telemetry Strip */}
+          <GlassCard style={styles.statusRibbon} radius={18}>
+            <View style={styles.ribbonRow}>
+              <View style={styles.ribbonItem}>
                 <Ionicons
-                  name="thermometer-outline"
-                  size={23}
-                  color="#EA580C"
+                  name="radio-outline"
+                  size={14}
+                  color={
+                    healthInfo?.mqttConnected ? theme.success : theme.warning
+                  }
                 />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.ribbonText, { color: theme.textSecondary }]}
+                >
+                  {healthInfo?.mqttConnected ? 'MQTT Live' : 'Local'}
+                </Text>
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={17}
-                color={COLORS.muted}
-              />
-            </View>
-            <Text style={styles.sensorLabel}>Nhiệt độ</Text>
-            <Text style={styles.sensorValue}>
-              {sensorData.temperature}
-              <Text style={styles.sensorUnit}>°C</Text>
-            </Text>
-            <View style={styles.progressTrack}>
               <View
-                style={[
-                  styles.progressFill,
-                  {
-                    width: `${Math.min(100, Math.max(0, ((sensorData.temperature - 16) / 19) * 100))}%`,
-                    backgroundColor: '#F97316',
-                  },
-                ]}
+                style={[styles.ribbonSep, { backgroundColor: theme.divider }]}
               />
-            </View>
-            <Text style={styles.sensorAssessment}>
-              {getTemperatureLabel(sensorData.temperature)}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Mở chi tiết độ ẩm"
-            onPress={() => setActiveDetail('humidity')}
-            style={({ pressed }) => [
-              styles.sensorCard,
-              pressed && styles.pressedCard,
-            ]}
-          >
-            <View style={styles.sensorCardHeader}>
-              <View style={[styles.sensorIcon, styles.humidityIcon]}>
-                <Ionicons name="water-outline" size={23} color="#0284C7" />
+              <View style={styles.ribbonItem}>
+                <Ionicons
+                  name="flash-outline"
+                  size={14}
+                  color={
+                    systemConfig.autoCoolingEnabled ? theme.cyan : theme.muted
+                  }
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.ribbonText, { color: theme.textSecondary }]}
+                >
+                  {systemConfig.autoCoolingEnabled
+                    ? `Auto ≥ ${systemConfig.autoFanTempThreshold}°C`
+                    : 'Thủ công'}
+                </Text>
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={17}
-                color={COLORS.muted}
-              />
-            </View>
-            <Text style={styles.sensorLabel}>Độ ẩm</Text>
-            <Text style={styles.sensorValue}>
-              {sensorData.humidity}
-              <Text style={styles.sensorUnit}>%</Text>
-            </Text>
-            <View style={styles.progressTrack}>
               <View
-                style={[
-                  styles.progressFill,
-                  {
-                    width: `${sensorData.humidity}%`,
-                    backgroundColor: '#0EA5E9',
-                  },
-                ]}
+                style={[styles.ribbonSep, { backgroundColor: theme.divider }]}
               />
+              <View style={styles.ribbonItem}>
+                <Ionicons
+                  name="time-outline"
+                  size={14}
+                  color={theme.textSecondary}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.ribbonText, { color: theme.textSecondary }]}
+                >
+                  {sensorUpdatedTime}
+                </Text>
+              </View>
             </View>
-            <Text style={styles.sensorAssessment}>
-              {getHumidityLabel(sensorData.humidity)}
-            </Text>
-          </Pressable>
-        </View>
+          </GlassCard>
 
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionTitle}>Thiết bị đang hoạt động</Text>
-          <Ionicons name="home-outline" size={20} color={COLORS.textSecondary} />
-        </View>
-        <View style={styles.deviceSummaryCard}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Mở điều khiển đèn thông minh"
-            onPress={() => setActiveDetail('light')}
-            style={({ pressed }) => [
-              styles.summaryRow,
-              pressed && styles.pressedRow,
-            ]}
-          >
-            <View style={styles.summaryIcon}>
-              <Ionicons
-                name={devices.light.isOn ? 'bulb' : 'bulb-outline'}
-                size={21}
-                color={devices.light.isOn ? COLORS.warning : COLORS.muted}
-              />
-            </View>
-            <View style={styles.summaryCopy}>
-              <Text style={styles.summaryLabel}>Đèn</Text>
-              <Text
-                style={[
-                  styles.summaryDescription,
-                  devices.light.isOn && styles.activeValue,
+          {/* Alert Banner */}
+          {alerts.length > 0 && (
+            <GlassCard
+              style={styles.alertCard}
+              borderColor={theme.dangerBorder}
+              glowColor={theme.dangerLight}
+              radius={20}
+            >
+              <View style={styles.alertRow}>
+                <View
+                  style={[
+                    styles.alertIconWrap,
+                    { backgroundColor: theme.dangerLight },
+                  ]}
+                >
+                  <Ionicons
+                    name="warning-outline"
+                    size={18}
+                    color={theme.danger}
+                  />
+                </View>
+                <Text style={[styles.alertText, { color: theme.text }]}>
+                  {alerts[0].message}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Đóng cảnh báo"
+                  hitSlop={10}
+                  onPress={() => {
+                    playTapFeedback();
+                    void dismissAlert(alerts[0].id);
+                  }}
+                  style={({ pressed }) => [
+                    styles.alertCloseBtn,
+                    { backgroundColor: theme.dangerLight },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons name="close" size={16} color={theme.danger} />
+                </Pressable>
+              </View>
+            </GlassCard>
+          )}
+
+          {/* 2x2 Perfect Square Apple HomeKit Liquid Glass Grid */}
+          <View style={styles.squareGrid}>
+            {/* Row 1: Temperature & Humidity Square Tiles */}
+            <View style={styles.squareRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mở chi tiết nhiệt độ"
+                onPress={() => openDetail('temperature')}
+                style={({ pressed }) => [
+                  styles.squareTileWrap,
+                  pressed && styles.pressedScale,
                 ]}
               >
-                {devices.light.isOn ? 'Đang bật' : 'Đang tắt'}
-              </Text>
-            </View>
-            {devices.light.isPending ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color={COLORS.muted}
-              />
-            )}
-          </Pressable>
-          <View style={styles.divider} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Mở điều khiển quạt thông minh"
-            onPress={() => setActiveDetail('fan')}
-            style={({ pressed }) => [
-              styles.summaryRow,
-              pressed && styles.pressedRow,
-            ]}
-          >
-            <View style={styles.summaryIcon}>
-              <MaterialCommunityIcons
-                name="fan"
-                size={21}
-                color={devices.fan.isOn ? COLORS.primary : COLORS.muted}
-              />
-            </View>
-            <View style={styles.summaryCopy}>
-              <Text style={styles.summaryLabel}>Quạt</Text>
-              <Text
-                style={[
-                  styles.summaryDescription,
-                  devices.fan.isOn && styles.activeValue,
+                <GlassCard
+                  style={styles.squareCard}
+                  glowColor={temperatureIsHot ? theme.orangeSoft : undefined}
+                  radius={26}
+                >
+                  <View style={styles.tileTopRow}>
+                    <View
+                      style={[
+                        styles.tileIconOrb,
+                        { backgroundColor: theme.orangeSoft },
+                      ]}
+                    >
+                      <Ionicons
+                        name="thermometer-outline"
+                        size={20}
+                        color={theme.orange}
+                      />
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={theme.muted}
+                    />
+                  </View>
+
+                  <View style={styles.tileCenter}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.tileLabel, { color: theme.textSecondary }]}
+                    >
+                      Nhiệt độ
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[styles.tileMetric, { color: theme.text }]}
+                    >
+                      {sensorData.temperature}
+                      <Text
+                        style={[
+                          styles.tileUnit,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        °C
+                      </Text>
+                    </Text>
+                    <View
+                      style={[
+                        styles.inlinePill,
+                        {
+                          backgroundColor: temperatureIsHot
+                            ? theme.orangeSoft
+                            : theme.successLight,
+                        },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.inlinePillText,
+                          {
+                            color: temperatureIsHot
+                              ? theme.orange
+                              : theme.success,
+                          },
+                        ]}
+                      >
+                        {getTemperatureLabel(sensorData.temperature)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.progressTrack,
+                      { backgroundColor: theme.trackBg },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${tempPercent}%`,
+                          backgroundColor: theme.orange,
+                        },
+                      ]}
+                    />
+                  </View>
+                </GlassCard>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mở chi tiết độ ẩm"
+                onPress={() => openDetail('humidity')}
+                style={({ pressed }) => [
+                  styles.squareTileWrap,
+                  pressed && styles.pressedScale,
                 ]}
               >
-                {devices.fan.isOn
-                  ? `Đang bật • Mức ${devices.fan.speed}`
-                  : 'Đang tắt'}
-              </Text>
-            </View>
-            {devices.fan.isPending ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color={COLORS.muted}
-              />
-            )}
-          </Pressable>
-        </View>
+                <GlassCard style={styles.squareCard} radius={26}>
+                  <View style={styles.tileTopRow}>
+                    <View
+                      style={[
+                        styles.tileIconOrb,
+                        { backgroundColor: theme.cyanSoft },
+                      ]}
+                    >
+                      <Ionicons
+                        name="water-outline"
+                        size={20}
+                        color={theme.cyan}
+                      />
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={theme.muted}
+                    />
+                  </View>
 
-        <View style={styles.footerRow}>
-          <View style={styles.footerContent}>
-            <View style={styles.updatedAt}>
-              <Ionicons
-                name="time-outline"
-                size={15}
-                color={COLORS.textSecondary}
-              />
-              <Text style={styles.updatedText}>
-                Cập nhật lúc {updatedTime}
-              </Text>
+                  <View style={styles.tileCenter}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.tileLabel, { color: theme.textSecondary }]}
+                    >
+                      Độ ẩm
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[styles.tileMetric, { color: theme.text }]}
+                    >
+                      {sensorData.humidity}
+                      <Text
+                        style={[
+                          styles.tileUnit,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        %
+                      </Text>
+                    </Text>
+                    <View
+                      style={[
+                        styles.inlinePill,
+                        { backgroundColor: theme.cyanSoft },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.inlinePillText, { color: theme.cyan }]}
+                      >
+                        {getHumidityLabel(sensorData.humidity)} · {targetHumidity}%
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.progressTrack,
+                      { backgroundColor: theme.trackBg },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${humPercent}%`,
+                          backgroundColor: theme.cyan,
+                        },
+                      ]}
+                    />
+                  </View>
+                </GlassCard>
+              </Pressable>
             </View>
-            <View style={styles.refreshHintRow}>
-              <Ionicons
-                name="arrow-down-outline"
-                size={14}
-                color={COLORS.textSecondary}
-              />
-              <Text style={styles.refreshHint}>Kéo xuống để làm mới</Text>
+
+            {/* Row 2: Light & Fan Square Control Tiles */}
+            <View style={styles.squareRow}>
+              {/* Square Light Tile */}
+              <View style={styles.squareTileWrap}>
+                <GlassCard
+                  style={styles.squareCard}
+                  borderColor={
+                    devices.light.isOn ? theme.amberBorder : theme.glassBorder
+                  }
+                  glowColor={devices.light.isOn ? theme.amberSoft : undefined}
+                  radius={26}
+                >
+                  <View style={styles.tileTopRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Chi tiết đèn phòng"
+                      onPress={() => openDetail('light')}
+                      style={({ pressed }) => [
+                        styles.tileIconOrb,
+                        {
+                          backgroundColor: devices.light.isOn
+                            ? theme.amberSoft
+                            : theme.trackBg,
+                        },
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name={devices.light.isOn ? 'bulb' : 'bulb-outline'}
+                        size={21}
+                        color={devices.light.isOn ? theme.amber : theme.muted}
+                      />
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: devices.light.isOn }}
+                      accessibilityLabel="Bật hoặc tắt đèn phòng"
+                      disabled={devices.light.isPending}
+                      hitSlop={6}
+                      onPress={() => handleToggleLight(!devices.light.isOn)}
+                      style={({ pressed }) => [
+                        styles.powerOrbBtn,
+                        {
+                          backgroundColor: devices.light.isOn
+                            ? theme.amber
+                            : theme.trackBg,
+                          borderColor: devices.light.isOn
+                            ? theme.amber
+                            : theme.glassBorder,
+                        },
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      {devices.light.isPending ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={devices.light.isOn ? '#0F172A' : theme.amber}
+                        />
+                      ) : (
+                        <Ionicons
+                          name="power"
+                          size={18}
+                          color={
+                            devices.light.isOn ? '#0F172A' : theme.textSecondary
+                          }
+                        />
+                      )}
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Mở chi tiết đèn phòng"
+                    onPress={() => openDetail('light')}
+                    style={({ pressed }) => [
+                      styles.tileBottomTap,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.tileDeviceName, { color: theme.text }]}
+                    >
+                      Đèn phòng
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.tileDeviceState,
+                        {
+                          color: devices.light.isOn
+                            ? theme.amber
+                            : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      {devices.light.isPending
+                        ? 'Đang xác nhận...'
+                        : devices.light.isOn
+                          ? 'Đang bật sáng'
+                          : 'Đang tắt'}
+                    </Text>
+                    <View style={styles.tileAvailRow}>
+                      <View
+                        style={[
+                          styles.smallDot,
+                          {
+                            backgroundColor:
+                              lightAvail?.state === 'ONLINE'
+                                ? theme.success
+                                : theme.muted,
+                          },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.tileAvailText,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {lightAvail?.state === 'ONLINE'
+                          ? 'ESP32 Online'
+                          : 'lamp1'}
+                      </Text>
+                    </View>
+                  </Pressable>
+                </GlassCard>
+              </View>
+
+              {/* Square Fan Tile */}
+              <View style={styles.squareTileWrap}>
+                <GlassCard
+                  style={styles.squareCard}
+                  borderColor={
+                    devices.fan.isOn ? theme.primaryBorder : theme.glassBorder
+                  }
+                  glowColor={devices.fan.isOn ? theme.primarySoft : undefined}
+                  radius={26}
+                >
+                  <View style={styles.tileTopRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Chi tiết quạt gió"
+                      onPress={() => openDetail('fan')}
+                      style={({ pressed }) => [
+                        styles.tileIconOrb,
+                        {
+                          backgroundColor: devices.fan.isOn
+                            ? theme.primarySoft
+                            : theme.trackBg,
+                        },
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <AnimatedFanIcon
+                        isOn={devices.fan.isOn}
+                        speed={devices.fan.speed}
+                        size={21}
+                        color={devices.fan.isOn ? theme.primary : theme.muted}
+                      />
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: devices.fan.isOn }}
+                      accessibilityLabel="Bật hoặc tắt quạt gió"
+                      disabled={devices.fan.isPending}
+                      hitSlop={6}
+                      onPress={() => handleToggleFan(!devices.fan.isOn)}
+                      style={({ pressed }) => [
+                        styles.powerOrbBtn,
+                        {
+                          backgroundColor: devices.fan.isOn
+                            ? theme.primary
+                            : theme.trackBg,
+                          borderColor: devices.fan.isOn
+                            ? theme.primary
+                            : theme.glassBorder,
+                        },
+                        pressed && styles.pressedScale,
+                      ]}
+                    >
+                      {devices.fan.isPending ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={
+                            devices.fan.isOn ? theme.onPrimary : theme.primary
+                          }
+                        />
+                      ) : (
+                        <Ionicons
+                          name="power"
+                          size={18}
+                          color={
+                            devices.fan.isOn
+                              ? theme.onPrimary
+                              : theme.textSecondary
+                          }
+                        />
+                      )}
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Mở chi tiết quạt gió"
+                    onPress={() => openDetail('fan')}
+                    style={({ pressed }) => [pressed && styles.pressed]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.tileDeviceName, { color: theme.text }]}
+                    >
+                      Quạt gió
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.tileDeviceState,
+                        {
+                          color: devices.fan.isOn
+                            ? theme.primary
+                            : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      {devices.fan.isPending
+                        ? 'Đang xác nhận...'
+                        : devices.fan.isOn
+                          ? `Đang chạy · Mức ${devices.fan.speed}`
+                          : fanAvail?.state === 'ONLINE'
+                            ? 'Sẵn sàng · Tắt'
+                            : 'Đang tắt'}
+                    </Text>
+                  </Pressable>
+
+                  <View
+                    style={[
+                      styles.compactSpeedBar,
+                      {
+                        backgroundColor: theme.trackBg,
+                        borderColor: theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    {FAN_SPEEDS.map(({ speed, short }) => {
+                      const selected =
+                        devices.fan.isOn && devices.fan.speed === speed;
+                      return (
+                        <Pressable
+                          key={speed}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Quạt mức ${speed}`}
+                          disabled={devices.fan.isPending}
+                          onPress={() => handlePickFanSpeed(speed)}
+                          style={({ pressed }) => [
+                            styles.compactSpeedBtn,
+                            selected && {
+                              backgroundColor: theme.primary,
+                            },
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.compactSpeedText,
+                              {
+                                color: selected
+                                  ? theme.onPrimary
+                                  : theme.textSecondary,
+                              },
+                            ]}
+                          >
+                            {short}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </GlassCard>
+              </View>
             </View>
           </View>
-        </View>
 
-        <Text style={styles.connectionHint}>
-          Chạm huy hiệu kết nối phía trên để đồng bộ lại với backend
-        </Text>
+          {/* Footer Live Sync Note */}
+          <View style={styles.footerBar}>
+            <Ionicons
+              name="sync-outline"
+              size={13}
+              color={theme.textSecondary}
+            />
+            <Text
+              numberOfLines={1}
+              style={[styles.footerText, { color: theme.textSecondary }]}
+            >
+              Cập nhật {updatedTime} · Kéo xuống làm mới
+            </Text>
+          </View>
+        </View>
       </ScrollView>
 
+      {/* Liquid Glass Detail Modal */}
       <Modal
         visible={activeDetail !== null}
         transparent
@@ -455,17 +955,24 @@ export default function DashboardScreen() {
             accessibilityLabel="Đóng chi tiết"
             accessibilityRole="button"
             onPress={closeDetail}
-            style={styles.modalBackdrop}
+            style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}
           />
           <View
             style={[
               styles.modalSheet,
-              { paddingBottom: Math.max(insets.bottom, 12) + 12 },
+              {
+                backgroundColor: theme.modalSurface,
+                borderColor: theme.glassBorderStrong,
+                paddingBottom: Math.max(insets.bottom, 16) + 12,
+              },
+              webModalBlur as ViewStyle,
             ]}
           >
-            <View style={styles.modalHandle} />
+            <View
+              style={[styles.modalHandle, { backgroundColor: theme.muted }]}
+            />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
+              <Text style={[styles.modalTitle, { color: theme.text }]}>
                 {activeDetail === 'temperature' && 'Chi tiết nhiệt độ'}
                 {activeDetail === 'humidity' && 'Chi tiết độ ẩm'}
                 {activeDetail === 'light' && 'Đèn thông minh'}
@@ -475,9 +982,16 @@ export default function DashboardScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Đóng"
                 onPress={closeDetail}
-                style={styles.closeButton}
+                style={({ pressed }) => [
+                  styles.closeButton,
+                  {
+                    backgroundColor: theme.glassSurface,
+                    borderColor: theme.glassBorder,
+                  },
+                  pressed && styles.pressed,
+                ]}
               >
-                <Ionicons name="close" size={22} color={COLORS.textSecondary} />
+                <Ionicons name="close" size={20} color={theme.text} />
               </Pressable>
             </View>
 
@@ -487,75 +1001,116 @@ export default function DashboardScreen() {
             >
               {activeDetail === 'temperature' && (
                 <>
-                  <View style={styles.currentReadingCard}>
-                    <View style={[styles.largeMetricIcon, styles.temperatureIcon]}>
+                  <GlassCard style={styles.readingHero} radius={22}>
+                    <View
+                      style={[
+                        styles.largeMetricIcon,
+                        { backgroundColor: theme.orangeSoft },
+                      ]}
+                    >
                       <Ionicons
                         name="thermometer"
                         size={28}
-                        color="#EA580C"
+                        color={theme.orange}
                       />
                     </View>
-                    <Text style={styles.currentReadingLabel}>
+                    <Text
+                      style={[
+                        styles.readingLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
                       Nhiệt độ hiện tại
                     </Text>
-                    <Text style={styles.currentReadingValue}>
+                    <Text style={[styles.readingValue, { color: theme.text }]}>
                       {sensorData.temperature}
-                      <Text style={styles.currentReadingUnit}>°C</Text>
+                      <Text
+                        style={[
+                          styles.readingUnit,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        °C
+                      </Text>
                     </Text>
-                    <Text style={styles.readingAssessment}>
+                    <Text
+                      style={[styles.readingTag, { color: theme.orange }]}
+                    >
                       {getTemperatureLabel(sensorData.temperature)}
                     </Text>
-                  </View>
+                  </GlassCard>
 
-                  <Text style={styles.modalSectionTitle}>
+                  <Text
+                    style={[styles.modalSectionTitle, { color: theme.text }]}
+                  >
                     Gợi ý theo nhiệt độ
                   </Text>
-                  <View style={styles.adviceCard}>
+                  <GlassCard style={styles.adviceGlassCard} radius={20}>
                     <AdviceRow
                       icon="snow-outline"
                       title="< 20°C · Lạnh"
                       description="Nên tắt quạt, đóng cửa sổ giữ ấm."
-                      color="#2563EB"
-                      backgroundColor="#DBEAFE"
+                      color={theme.primary}
+                      backgroundColor={theme.primarySoft}
+                      theme={theme}
                     />
-                    <View style={styles.adviceDivider} />
+                    <View
+                      style={[
+                        styles.adviceDivider,
+                        { backgroundColor: theme.divider },
+                      ]}
+                    />
                     <AdviceRow
                       icon="checkmark-circle-outline"
                       title="24°C–27°C · Lý tưởng"
                       description="Mức nhiệt độ tốt cho sức khỏe và tiết kiệm điện."
-                      color={COLORS.success}
-                      backgroundColor={COLORS.successLight}
+                      color={theme.success}
+                      backgroundColor={theme.successLight}
+                      theme={theme}
                     />
-                    <View style={styles.adviceDivider} />
+                    <View
+                      style={[
+                        styles.adviceDivider,
+                        { backgroundColor: theme.divider },
+                      ]}
+                    />
                     <AdviceRow
                       icon="sunny-outline"
                       title="> 29°C · Nóng"
-                      description="Bật quạt mức 2 hoặc 3, hoặc bật điều hòa để làm mát."
-                      color="#EA580C"
-                      backgroundColor="#FFF7ED"
+                      description="Bật quạt mức 2 hoặc 3, hoặc bật làm mát tự động."
+                      color={theme.orange}
+                      backgroundColor={theme.orangeSoft}
+                      theme={theme}
                     />
-                  </View>
+                  </GlassCard>
+
                   {temperatureIsHot && !devices.fan.isOn && (
                     <Pressable
                       accessibilityRole="button"
                       disabled={devices.fan.isPending}
-                      onPress={() => void setFanSpeed(2)}
+                      onPress={() => handlePickFanSpeed(2)}
                       style={({ pressed }) => [
-                        styles.secondaryButton,
+                        styles.primaryCta,
+                        { backgroundColor: theme.primary },
                         pressed && styles.pressed,
                         devices.fan.isPending && styles.disabledControl,
                       ]}
                     >
                       {devices.fan.isPending ? (
-                        <ActivityIndicator color={COLORS.primary} />
+                        <ActivityIndicator color={theme.onPrimary} />
                       ) : (
                         <MaterialCommunityIcons
                           name="fan"
                           size={19}
-                          color={COLORS.primary}
+                          color={theme.onPrimary}
                         />
                       )}
-                      <Text style={styles.secondaryButtonText}>
+                      <Text
+                        style={[
+                          styles.primaryCtaText,
+                          { color: theme.onPrimary },
+                        ]}
+                      >
                         Bật quạt làm mát ngay
                       </Text>
                     </Pressable>
@@ -565,21 +1120,38 @@ export default function DashboardScreen() {
 
               {activeDetail === 'humidity' && (
                 <>
-                  <View style={styles.currentReadingCard}>
-                    <View style={[styles.largeMetricIcon, styles.humidityIcon]}>
-                      <Ionicons name="water" size={28} color="#0284C7" />
+                  <GlassCard style={styles.readingHero} radius={22}>
+                    <View
+                      style={[
+                        styles.largeMetricIcon,
+                        { backgroundColor: theme.cyanSoft },
+                      ]}
+                    >
+                      <Ionicons name="water" size={28} color={theme.cyan} />
                     </View>
-                    <Text style={styles.currentReadingLabel}>
+                    <Text
+                      style={[
+                        styles.readingLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
                       Độ ẩm hiện tại
                     </Text>
-                    <Text style={styles.currentReadingValue}>
+                    <Text style={[styles.readingValue, { color: theme.text }]}>
                       {sensorData.humidity}
-                      <Text style={styles.currentReadingUnit}>%</Text>
+                      <Text
+                        style={[
+                          styles.readingUnit,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        %
+                      </Text>
                     </Text>
-                    <Text style={styles.readingAssessment}>
+                    <Text style={[styles.readingTag, { color: theme.cyan }]}>
                       {getHumidityLabel(sensorData.humidity)}
                     </Text>
-                  </View>
+                  </GlassCard>
 
                   <Stepper
                     label="Ngưỡng độ ẩm mong muốn"
@@ -587,45 +1159,28 @@ export default function DashboardScreen() {
                     unit="%"
                     minimum={30}
                     maximum={80}
+                    theme={theme}
                     onChange={setTargetHumidity}
                   />
-                  <Text style={styles.modalSectionTitle}>
-                    Gợi ý theo độ ẩm
-                  </Text>
-                  <View style={styles.adviceCard}>
-                    <AdviceRow
-                      icon="water-outline"
-                      title="< 40% · Khô"
-                      description="Có thể gây khô da, kích ứng hô hấp. Bật máy tạo ẩm hoặc đặt chậu nước."
-                      color="#0284C7"
-                      backgroundColor="#E0F2FE"
-                    />
-                    <View style={styles.adviceDivider} />
-                    <AdviceRow
-                      icon="checkmark-circle-outline"
-                      title="45%–65% · Lý tưởng"
-                      description="Môi trường thoáng đãng, tốt cho sức khỏe và an toàn cho thiết bị điện tử."
-                      color={COLORS.success}
-                      backgroundColor={COLORS.successLight}
-                    />
-                    <View style={styles.adviceDivider} />
-                    <AdviceRow
-                      icon="cloud-outline"
-                      title="> 70% · Ẩm ướt"
-                      description="Dễ sinh nấm mốc. Bật quạt thông gió để lưu thông không khí."
-                      color="#7C3AED"
-                      backgroundColor="#F3E8FF"
-                    />
-                  </View>
+
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => setTargetHumidity(55)}
+                    onPress={() => {
+                      playTapFeedback();
+                      setTargetHumidity(55);
+                    }}
                     style={({ pressed }) => [
-                      styles.primaryButton,
+                      styles.primaryCta,
+                      { backgroundColor: theme.primary },
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.primaryButtonText}>
+                    <Text
+                      style={[
+                        styles.primaryCtaText,
+                        { color: theme.onPrimary },
+                      ]}
+                    >
                       Đặt về mức chuẩn (55%)
                     </Text>
                   </Pressable>
@@ -633,138 +1188,160 @@ export default function DashboardScreen() {
               )}
 
               {activeDetail === 'light' && (
-                <View style={styles.controlPanel}>
+                <View style={styles.controlModalBody}>
                   <View
                     style={[
-                      styles.deviceHeroIcon,
-                      devices.light.isOn
-                        ? styles.lightHeroOn
-                        : styles.deviceHeroOff,
+                      styles.heroDeviceOrb,
+                      {
+                        backgroundColor: devices.light.isOn
+                          ? theme.amberSoft
+                          : theme.trackBg,
+                        borderColor: devices.light.isOn
+                          ? theme.amberBorder
+                          : theme.glassBorder,
+                      },
                     ]}
                   >
                     <Ionicons
                       name={devices.light.isOn ? 'bulb' : 'bulb-outline'}
-                      size={58}
-                      color={devices.light.isOn ? '#F59E0B' : COLORS.muted}
+                      size={54}
+                      color={devices.light.isOn ? theme.amber : theme.muted}
                     />
                   </View>
                   <Text
                     style={[
-                      styles.deviceStateTitle,
-                      devices.light.isOn && styles.deviceStateOn,
+                      styles.modalDeviceState,
+                      {
+                        color: devices.light.isOn ? theme.amber : theme.text,
+                      },
                     ]}
                   >
-                    {devices.light.isOn ? 'Đang bật' : 'Đang tắt'}
+                    {devices.light.isOn ? 'Đèn đang bật' : 'Đèn đang tắt'}
                   </Text>
-                  <Text style={styles.deviceStateDescription}>
-                    Điều khiển đèn thông minh trong nhà
-                  </Text>
-                  <View style={styles.switchControl}>
-                    <Text style={styles.switchLabel}>Đèn</Text>
+                  <GlassCard style={styles.modalSwitchRow} radius={18}>
+                    <Text style={[styles.switchLabel, { color: theme.text }]}>
+                      Công tắc đèn (lamp1)
+                    </Text>
                     {devices.light.isPending ? (
-                      <ActivityIndicator color={COLORS.primary} />
+                      <ActivityIndicator color={theme.amber} />
                     ) : (
                       <Switch
                         accessibilityLabel="Bật hoặc tắt đèn"
                         value={devices.light.isOn}
                         disabled={devices.light.isPending}
-                        onValueChange={(value) => void setLightOn(value)}
-                        trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
+                        onValueChange={handleToggleLight}
+                        trackColor={{
+                          false: theme.trackBg,
+                          true: theme.amberBorder,
+                        }}
                         thumbColor={
-                          devices.light.isOn ? COLORS.primary : '#F8FAFC'
+                          devices.light.isOn ? theme.amber : '#E2E8F0'
                         }
                       />
                     )}
-                  </View>
-                  {devices.light.isPending && (
-                    <Text style={styles.pendingMessage}>
-                      Đang chờ xác nhận trạng thái...
-                    </Text>
-                  )}
+                  </GlassCard>
                 </View>
               )}
 
               {activeDetail === 'fan' && (
-                <View style={styles.controlPanel}>
+                <View style={styles.controlModalBody}>
                   <View
                     style={[
-                      styles.deviceHeroIcon,
-                      devices.fan.isOn
-                        ? styles.fanHeroOn
-                        : styles.deviceHeroOff,
+                      styles.heroDeviceOrb,
+                      {
+                        backgroundColor: devices.fan.isOn
+                          ? theme.primarySoft
+                          : theme.trackBg,
+                        borderColor: devices.fan.isOn
+                          ? theme.primaryBorder
+                          : theme.glassBorder,
+                      },
                     ]}
                   >
-                    <MaterialCommunityIcons
-                      name="fan"
-                      size={58}
-                      color={devices.fan.isOn ? COLORS.primary : COLORS.muted}
+                    <AnimatedFanIcon
+                      isOn={devices.fan.isOn}
+                      speed={devices.fan.speed}
+                      size={54}
+                      color={devices.fan.isOn ? theme.primary : theme.muted}
                     />
                   </View>
                   <Text
                     style={[
-                      styles.deviceStateTitle,
-                      devices.fan.isOn && styles.deviceStateOn,
+                      styles.modalDeviceState,
+                      {
+                        color: devices.fan.isOn ? theme.primary : theme.text,
+                      },
                     ]}
                   >
                     {devices.fan.isOn
-                      ? `Đang bật • Mức ${devices.fan.speed}`
-                      : 'Đang tắt'}
+                      ? `Quạt đang bật · Mức ${devices.fan.speed}`
+                      : 'Quạt đang tắt'}
                   </Text>
-                  <Text style={styles.deviceStateDescription}>
-                    Điều khiển quạt thông minh trong nhà
-                  </Text>
-                  <View style={styles.switchControl}>
-                    <Text style={styles.switchLabel}>Quạt</Text>
+                  <GlassCard style={styles.modalSwitchRow} radius={18}>
+                    <Text style={[styles.switchLabel, { color: theme.text }]}>
+                      Công tắc quạt (fan1)
+                    </Text>
                     {devices.fan.isPending ? (
-                      <ActivityIndicator color={COLORS.primary} />
+                      <ActivityIndicator color={theme.primary} />
                     ) : (
                       <Switch
                         accessibilityLabel="Bật hoặc tắt quạt"
                         value={devices.fan.isOn}
                         disabled={devices.fan.isPending}
-                        onValueChange={(value) => void setFanOn(value)}
-                        trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
+                        onValueChange={handleToggleFan}
+                        trackColor={{
+                          false: theme.trackBg,
+                          true: theme.primaryBorder,
+                        }}
                         thumbColor={
-                          devices.fan.isOn ? COLORS.primary : '#F8FAFC'
+                          devices.fan.isOn ? theme.primary : '#E2E8F0'
                         }
                       />
                     )}
-                  </View>
+                  </GlassCard>
 
-                  <Text style={styles.speedPickerTitle}>Mức độ gió</Text>
-                  <View style={styles.speedOptions}>
+                  <View style={styles.modalSpeedGrid}>
                     {FAN_SPEEDS.map(({ speed, title, description }) => {
                       const selected =
                         devices.fan.isOn && devices.fan.speed === speed;
                       return (
                         <Pressable
-                          accessibilityRole="button"
-                          accessibilityState={{
-                            selected,
-                            disabled: devices.fan.isPending,
-                          }}
                           key={speed}
+                          accessibilityRole="button"
                           disabled={devices.fan.isPending}
-                          onPress={() => void setFanSpeed(speed)}
+                          onPress={() => handlePickFanSpeed(speed)}
                           style={({ pressed }) => [
-                            styles.speedOption,
-                            selected && styles.selectedSpeedOption,
+                            styles.modalSpeedBtn,
+                            {
+                              backgroundColor: selected
+                                ? theme.primarySoft
+                                : theme.glassSurface,
+                              borderColor: selected
+                                ? theme.primaryBorder
+                                : theme.glassBorder,
+                            },
                             pressed && styles.pressed,
                             devices.fan.isPending && styles.disabledControl,
                           ]}
                         >
                           <Text
                             style={[
-                              styles.speedOptionTitle,
-                              selected && styles.selectedSpeedText,
+                              styles.modalSpeedTitle,
+                              {
+                                color: selected ? theme.primary : theme.text,
+                              },
                             ]}
                           >
                             {title}
                           </Text>
                           <Text
                             style={[
-                              styles.speedOptionDescription,
-                              selected && styles.selectedSpeedText,
+                              styles.modalSpeedDesc,
+                              {
+                                color: selected
+                                  ? theme.primary
+                                  : theme.textSecondary,
+                              },
                             ]}
                           >
                             {description}
@@ -773,566 +1350,495 @@ export default function DashboardScreen() {
                       );
                     })}
                   </View>
-                  {devices.fan.isPending && (
-                    <Text style={styles.pendingMessage}>
-                      Đang chờ xác nhận trạng thái...
-                    </Text>
-                  )}
                 </View>
               )}
             </ScrollView>
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </LiquidBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
   },
-  content: {
-    paddingHorizontal: 20,
-    paddingTop: 24,
-    paddingBottom: 28,
+  responsiveColumn: {
+    alignSelf: 'center',
+    maxWidth: 560,
+    width: '100%',
+  },
+  topHeaderRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  topHeaderCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   eyebrow: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.4,
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 1.2,
   },
-  header: {
-    flexDirection: 'row',
+  heroTitle: {
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    marginTop: 2,
+  },
+  heroSubtitle: {
+    fontSize: 12.5,
+    marginTop: 2,
+  },
+  statusPill: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 22,
-  },
-  title: {
-    color: COLORS.text,
-    fontSize: 29,
-    fontWeight: '700',
-    marginTop: 5,
-  },
-  subtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    marginTop: 5,
-  },
-  alertBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.dangerLight,
-    borderColor: '#FCA5A5',
+    borderRadius: 999,
     borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-  alertBannerText: {
-    color: COLORS.danger,
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 18,
-  },
-  alertDismissButton: {
-    padding: 4,
-  },
-  statusBadge: {
-    alignItems: 'center',
-    borderRadius: 18,
     flexDirection: 'row',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  onlineBadge: {
-    backgroundColor: COLORS.successLight,
-  },
-  offlineBadge: {
-    backgroundColor: COLORS.dangerLight,
+    flexShrink: 0,
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
   },
   statusDot: {
     borderRadius: 4,
     height: 7,
-    marginRight: 6,
     width: 7,
   },
-  statusText: {
-    fontSize: 11,
+  statusPillText: {
+    fontSize: 11.5,
     fontWeight: '700',
   },
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 17,
-    fontWeight: '700',
-    marginBottom: 14,
+  statusRibbon: {
+    marginTop: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
-  sensorRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 28,
-  },
-  sensorCard: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 20,
-    borderWidth: 1,
-    flex: 1,
-    minHeight: 190,
-    padding: 16,
-  },
-  sensorCardHeader: {
+  ribbonRow: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  sensorIcon: {
+  ribbonItem: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: 5,
+    justifyContent: 'center',
+    minWidth: 0,
+  },
+  ribbonText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  ribbonSep: {
+    height: 14,
+    width: 1,
+  },
+  alertCard: {
+    marginTop: 12,
+    padding: 12,
+  },
+  alertRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+  },
+  alertIconWrap: {
+    alignItems: 'center',
+    borderRadius: 11,
+    height: 34,
+    justifyContent: 'center',
+    width: 34,
+  },
+  alertText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  alertCloseBtn: {
+    alignItems: 'center',
+    borderRadius: 10,
+    height: 30,
+    justifyContent: 'center',
+    width: 30,
+  },
+  squareGrid: {
+    gap: 13,
+    marginTop: 16,
+  },
+  squareRow: {
+    flexDirection: 'row',
+    gap: 13,
+  },
+  squareTileWrap: {
+    aspectRatio: 0.96,
+    flex: 1,
+  },
+  squareCard: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingBottom: 17,
+    paddingHorizontal: 16,
+    paddingTop: 15,
+  },
+  tileTopRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  tileIconOrb: {
     alignItems: 'center',
     borderRadius: 12,
-    height: 42,
+    height: 36,
     justifyContent: 'center',
-    marginBottom: 14,
-    width: 42,
+    width: 36,
   },
-  temperatureIcon: {
-    backgroundColor: '#FFF7ED',
-  },
-  humidityIcon: {
-    backgroundColor: '#F0F9FF',
-  },
-  sensorLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-  },
-  sensorValue: {
-    color: COLORS.text,
-    fontSize: 28,
-    fontWeight: '700',
-    marginTop: 5,
-  },
-  sensorUnit: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  progressTrack: {
-    backgroundColor: COLORS.border,
-    borderRadius: 4,
-    height: 6,
-    marginTop: 12,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    borderRadius: 4,
-    height: '100%',
-  },
-  sensorAssessment: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 8,
-  },
-  sectionHeading: {
+  powerOrbBtn: {
     alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  deviceSummaryCard: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
     borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 16,
-  },
-  summaryRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    minHeight: 66,
-  },
-  summaryIcon: {
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-    borderRadius: 10,
-    height: 38,
+    height: 36,
     justifyContent: 'center',
-    marginRight: 12,
-    width: 38,
+    width: 36,
   },
-  summaryCopy: {
-    flex: 1,
-  },
-  summaryLabel: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  summaryDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 4,
-  },
-  activeValue: {
-    color: COLORS.success,
-  },
-  divider: {
-    backgroundColor: COLORS.border,
-    height: 1,
-  },
-  footerRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'column',
-    marginTop: 18,
-  },
-  footerContent: {
-    alignItems: 'flex-start',
-  },
-  updatedAt: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 5,
-  },
-  refreshHintRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 5,
+  tileCenter: {
+    gap: 4,
+    marginBottom: 8,
     marginTop: 6,
   },
-  updatedText: {
-    color: COLORS.textSecondary,
+  tileLabel: {
     fontSize: 12,
+    fontWeight: '600',
+    includeFontPadding: false,
   },
-  refreshHint: {
-    color: COLORS.textSecondary,
+  tileMetric: {
+    fontSize: 28,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+    letterSpacing: -0.7,
+    lineHeight: 33,
+  },
+  tileUnit: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  inlinePill: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    marginTop: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  inlinePillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  progressTrack: {
+    borderRadius: 999,
+    height: 5,
+    marginBottom: 2,
+    overflow: 'hidden',
+    width: '100%',
+  },
+  progressFill: {
+    borderRadius: 999,
+    height: '100%',
+  },
+  tileBottomTap: {
+    gap: 3,
+    marginBottom: 2,
+  },
+  tileDeviceName: {
+    fontSize: 15,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  tileDeviceState: {
+    fontSize: 12,
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
+  tileAvailRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 5,
+    marginTop: 4,
+  },
+  smallDot: {
+    borderRadius: 3.5,
+    height: 6,
+    width: 6,
+  },
+  tileAvailText: {
     fontSize: 11,
+    fontWeight: '500',
+    includeFontPadding: false,
   },
-  connectionHint: {
-    color: COLORS.textSecondary,
+  compactSpeedBar: {
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 3,
+    marginTop: 6,
+    padding: 3,
+  },
+  compactSpeedBtn: {
+    alignItems: 'center',
+    borderRadius: 9,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 28,
+  },
+  compactSpeedText: {
     fontSize: 12,
-    marginTop: 24,
-    textAlign: 'center',
+    fontWeight: '800',
   },
-  pressed: {
-    opacity: 0.75,
+  footerBar: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'center',
+    marginTop: 18,
   },
-  pressedCard: {
-    opacity: 0.82,
-    transform: [{ scale: 0.99 }],
-  },
-  pressedRow: {
-    backgroundColor: '#F8FAFC',
+  footerText: {
+    fontSize: 11.5,
+    fontWeight: '500',
   },
   modalRoot: {
     flex: 1,
     justifyContent: 'flex-end',
   },
   modalBackdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
   },
   modalSheet: {
-    backgroundColor: COLORS.background,
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    maxHeight: '90%',
-    paddingBottom: 20,
+    alignSelf: 'center',
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    borderWidth: 1,
+    maxHeight: '86%',
+    maxWidth: 560,
     paddingHorizontal: 20,
+    paddingTop: 12,
+    width: '100%',
   },
   modalHandle: {
     alignSelf: 'center',
-    backgroundColor: '#CBD5E1',
-    borderRadius: 3,
-    height: 5,
-    marginTop: 10,
+    borderRadius: 999,
+    height: 4,
+    marginBottom: 14,
+    opacity: 0.55,
     width: 42,
   },
   modalHeader: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingBottom: 12,
-    paddingTop: 16,
+    marginBottom: 16,
   },
   modalTitle: {
-    color: COLORS.text,
-    flex: 1,
     fontSize: 19,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   closeButton: {
     alignItems: 'center',
-    backgroundColor: '#E8EDF4',
-    borderRadius: 18,
+    borderRadius: 14,
+    borderWidth: 1,
     height: 36,
     justifyContent: 'center',
     width: 36,
   },
   modalContent: {
-    paddingBottom: 18,
+    gap: 14,
+    paddingBottom: 12,
   },
-  currentReadingCard: {
+  readingHero: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 20,
-    borderWidth: 1,
-    marginBottom: 14,
-    padding: 20,
+    padding: 22,
   },
   largeMetricIcon: {
     alignItems: 'center',
     borderRadius: 18,
-    height: 56,
+    height: 54,
     justifyContent: 'center',
-    marginBottom: 12,
-    width: 56,
+    marginBottom: 10,
+    width: 54,
   },
-  currentReadingLabel: {
-    color: COLORS.textSecondary,
+  readingLabel: {
     fontSize: 13,
+    fontWeight: '600',
   },
-  currentReadingValue: {
-    color: COLORS.text,
-    fontSize: 42,
-    fontWeight: '700',
-    marginTop: 3,
+  readingValue: {
+    fontSize: 44,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    marginTop: 4,
   },
-  currentReadingUnit: {
+  readingUnit: {
     fontSize: 22,
-    fontWeight: '500',
+    fontWeight: '600',
   },
-  readingAssessment: {
-    color: COLORS.primary,
+  readingTag: {
     fontSize: 13,
     fontWeight: '700',
     marginTop: 4,
   },
-  stepperCard: {
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 16,
-  },
-  stepperLabel: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  stepperControls: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 12,
-    width: '100%',
-  },
-  stepButton: {
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    borderRadius: 13,
-    height: 44,
-    justifyContent: 'center',
-    width: 50,
-  },
-  disabledStepButton: {
-    opacity: 0.35,
-  },
-  stepValue: {
-    color: COLORS.text,
-    fontSize: 25,
-    fontWeight: '700',
-  },
-  rangeHint: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    marginTop: 10,
-  },
   modalSectionTitle: {
-    color: COLORS.text,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
-    marginBottom: 10,
-    marginTop: 20,
+    marginTop: 4,
   },
-  adviceCard: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingHorizontal: 14,
+  adviceGlassCard: {
+    padding: 14,
   },
   adviceRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    paddingVertical: 13,
+    gap: 12,
+    paddingVertical: 6,
   },
   adviceIcon: {
     alignItems: 'center',
-    borderRadius: 11,
+    borderRadius: 12,
     height: 38,
     justifyContent: 'center',
-    marginRight: 11,
     width: 38,
   },
   adviceCopy: {
     flex: 1,
   },
   adviceTitle: {
-    color: COLORS.text,
-    fontSize: 12,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   adviceDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
   },
   adviceDivider: {
-    backgroundColor: COLORS.border,
     height: 1,
+    marginVertical: 8,
   },
-  primaryButton: {
+  stepperCard: {
     alignItems: 'center',
-    backgroundColor: COLORS.primary,
-    borderRadius: 14,
-    justifyContent: 'center',
-    marginTop: 16,
-    minHeight: 48,
-    paddingHorizontal: 16,
+    padding: 18,
   },
-  primaryButtonText: {
-    color: COLORS.surface,
-    fontSize: 13,
+  stepperLabel: {
+    fontSize: 14,
     fontWeight: '700',
-    textAlign: 'center',
+    marginBottom: 12,
   },
-  secondaryButton: {
+  stepperControls: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: '#BFDBFE',
-    borderRadius: 14,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 9,
-    justifyContent: 'center',
-    marginTop: 10,
-    minHeight: 48,
-    paddingHorizontal: 16,
+    gap: 24,
   },
-  secondaryButtonText: {
-    color: COLORS.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  controlPanel: {
+  stepButton: {
     alignItems: 'center',
-    paddingBottom: 8,
-  },
-  deviceHeroIcon: {
-    alignItems: 'center',
-    borderRadius: 42,
-    height: 112,
+    borderRadius: 14,
+    borderWidth: 1,
+    height: 46,
     justifyContent: 'center',
-    marginTop: 8,
-    width: 112,
+    width: 46,
   },
-  lightHeroOn: {
-    backgroundColor: '#FEF3C7',
-  },
-  fanHeroOn: {
-    backgroundColor: '#DBEAFE',
-  },
-  deviceHeroOff: {
-    backgroundColor: '#E8EDF4',
-  },
-  deviceStateTitle: {
-    color: COLORS.textSecondary,
-    fontSize: 20,
-    fontWeight: '700',
-    marginTop: 16,
-  },
-  deviceStateOn: {
-    color: COLORS.success,
-  },
-  deviceStateDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-    marginTop: 6,
+  stepValue: {
+    fontSize: 30,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    minWidth: 74,
     textAlign: 'center',
   },
-  switchControl: {
+  rangeHint: {
+    fontSize: 12,
+    marginTop: 10,
+  },
+  primaryCta: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 15,
-    borderWidth: 1,
+    borderRadius: 16,
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+  },
+  primaryCtaText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  controlModalBody: {
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 8,
+  },
+  heroDeviceOrb: {
+    alignItems: 'center',
+    borderRadius: 34,
+    borderWidth: 1.5,
+    height: 104,
+    justifyContent: 'center',
+    width: 104,
+  },
+  modalDeviceState: {
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  modalSwitchRow: {
+    alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 22,
-    minHeight: 60,
     paddingHorizontal: 16,
+    paddingVertical: 14,
     width: '100%',
   },
   switchLabel: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  pendingMessage: {
-    color: COLORS.primary,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 12,
-  },
-  speedPickerTitle: {
-    alignSelf: 'flex-start',
-    color: COLORS.text,
     fontSize: 14,
     fontWeight: '700',
-    marginBottom: 10,
-    marginTop: 22,
   },
-  speedOptions: {
+  modalSpeedGrid: {
     flexDirection: 'row',
-    gap: 9,
+    gap: 10,
     width: '100%',
   },
-  speedOption: {
+  modalSpeedBtn: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     flex: 1,
-    justifyContent: 'center',
-    minHeight: 68,
-    paddingHorizontal: 4,
-    paddingVertical: 10,
+    paddingVertical: 14,
   },
-  selectedSpeedOption: {
-    backgroundColor: '#EFF6FF',
-    borderColor: COLORS.primary,
+  modalSpeedTitle: {
+    fontSize: 14,
+    fontWeight: '800',
   },
-  speedOptionTitle: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
+  modalSpeedDesc: {
+    fontSize: 11.5,
+    marginTop: 3,
   },
-  speedOptionDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    marginTop: 5,
+  pressed: {
+    opacity: 0.78,
   },
-  selectedSpeedText: {
-    color: COLORS.primary,
+  pressedScale: {
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
   disabledControl: {
-    opacity: 0.55,
+    opacity: 0.45,
   },
 });

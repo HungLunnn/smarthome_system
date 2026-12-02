@@ -77,5 +77,29 @@ public interface DeviceStatusRepository extends JpaRepository<DeviceStatusEntity
             Pageable pageable
     );
 
+    @Query("""
+            SELECT d FROM DeviceStatusEntity d
+            WHERE LOWER(d.type) IN :types
+              AND d.createdAt < :cutoff
+            ORDER BY d.id ASC
+            """)
+    List<DeviceStatusEntity> findByTypesBefore(
+            @Param("types") Collection<String> types,
+            @Param("cutoff") Instant cutoff,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT d.id FROM DeviceStatusEntity d
+            WHERE (d.type IS NULL OR LOWER(d.type) NOT IN :excludedTypes)
+              AND d.createdAt < :cutoff
+            ORDER BY d.id ASC
+            """)
+    List<Long> findNonSensorIdsBefore(
+            @Param("excludedTypes") Collection<String> excludedTypes,
+            @Param("cutoff") Instant cutoff,
+            Pageable pageable
+    );
+
     void deleteByDeviceId(String deviceId);
 }

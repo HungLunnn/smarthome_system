@@ -109,8 +109,11 @@
 - Frontend đang **cố định** `lamp1`, `fan1`, `room1`, `temp1`, `hum1`.
 - Thêm bảng `device` (`deviceId`, tên hiển thị, loại, phòng, icon) và API `GET /api/devices`, để app tự hiển thị danh sách thiết bị và dễ mở rộng nhiều phòng / nhiều thiết bị.
 
-### [ ] B-11. Dọn dữ liệu cũ (retention)
-- Thêm job `@Scheduled` xóa dữ liệu cảm biến cũ hơn N ngày (ví dụ 30 ngày), hoặc gộp thành trung bình theo giờ.
+### [x] B-11. Dọn dữ liệu cũ (retention) & Nén dữ liệu theo giờ (downsampling)
+- Đã triển khai `DataRetentionService` + `SensorHourlyRollupEntity` (`@Scheduled(cron = "0 0 3 * * *")`):
+  - **Nén theo giờ (Strategy 2):** Dữ liệu cảm biến thô cũ hơn `7 ngày` được gộp `Min / Avg / Max / sampleCount` theo từng giờ vào bảng `sensor_hourly_rollup`, sau đó xóa dữ liệu thô theo lô (`batch-size=500`).
+  - **Xóa theo TTL (Strategy 1):** Xóa bản ghi nén cũ hơn `365 ngày`; xóa lịch sử điều khiển, lệnh và cảnh báo cũ hơn `90 ngày` (luôn giữ lại bản ghi mới nhất của từng thiết bị).
+  - API quản lý: `GET /api/system/retention`, `POST /api/system/retention/run`, `GET /api/devices/sensors/hourly`.
 
 ### [x] B-12. Hẹn giờ bật/tắt thiết bị (✨ tính năng mới)
 - API tạo lịch: "Bật đèn lúc 18:00" (`DAILY`), "Tắt quạt sau 30 phút" (`ONCE`) qua `/api/schedules` (`DeviceScheduleEntity`, `DeviceScheduleService`, `DeviceScheduleController`).
@@ -165,8 +168,10 @@
 ### [x] F-8. Bỏ nút giả lập Online/Offline
 - Chạm vào huy hiệu kết nối ở màn Tổng quan vẫn có thể bật/tắt "offline thủ công" (tính năng còn sót từ bản giả lập). Với hệ thống thật thì dễ gây nhầm, nên bỏ hoặc chuyển vào mục Cài đặt cho nhà phát triển.
 
-### [ ] F-9. Lưu lịch sử chat AI
-- Lịch sử chat mất khi chuyển tab/khởi động lại. Lưu bằng AsyncStorage (hoặc lưu phía backend).
+### [x] F-9. Lưu lịch sử chat AI & Nâng cấp AI Tool Calling (HITL) + Voice 2 chiều
+- Lưu lịch sử hội thoại AI bằng `AsyncStorage` (`smarthome_ai_chat_history`, tối đa 40 tin nhắn) kèm nút xóa lịch sử.
+- Tích hợp **Tool Calling có xác nhận người dùng (Human-in-the-Loop)**: AI đề xuất lệnh điều khiển (`lamp1`/`fan1`), hẹn giờ (`ONCE`/`DAILY`) hoặc cấu hình tự động (`POST /api/ai/chat` -> thẻ xác nhận -> `POST /api/ai/actions/{id}/confirm` hoặc `/cancel`).
+- Tích hợp **Voice 2 chiều**: nói lệnh qua micro (Web Speech API trên Web, `expo-audio` -> `POST /api/ai/voice` trên Mobile) và đọc phản hồi qua `expo-speech` (`vi-VN`).
 
 ### [ ] F-10. Thêm lint
 - Dự án chưa cấu hình ESLint. Chạy `npx expo lint` để thiết lập, rồi sửa cảnh báo.

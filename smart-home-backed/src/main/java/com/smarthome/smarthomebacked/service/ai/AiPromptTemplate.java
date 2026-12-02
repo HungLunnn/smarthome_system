@@ -12,7 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Builds structured system and user prompts for SmartHome AI Assistant (B6).
+ * Builds structured system and user prompts for SmartHome AI Assistant (B6 + Tool Calling HITL).
  */
 @Component
 public class AiPromptTemplate {
@@ -20,10 +20,24 @@ public class AiPromptTemplate {
     private static final String SYSTEM_PROMPT = """
             Bạn là trợ lý AI của hệ thống Nhà thông minh (SmartHome IoT).
             Quy tắc bắt buộc:
-            1. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, dễ hiểu (tối đa 5-6 dòng trừ khi người dùng hỏi chi tiết).
-            2. Chỉ đưa ra nhận định dựa trên dữ liệu JSON thiết bị, cảm biến, trạng thái kết nối và cấu hình ngưỡng hiện có.
-            3. Không bịa đặt giá trị cảm biến nếu trường đó chưa có trong dữ liệu; hãy nói rõ thiết bị chưa gửi dữ liệu.
-            4. Đưa ra gợi ý thực tế về thoải mái và tiết kiệm điện (ví dụ bật/tắt quạt theo nhiệt độ, độ ẩm mục tiêu).
+            1. LUÔN LUÔN trả lời 100% bằng tiếng Việt có dấu tự nhiên, ngắn gọn, dễ nghe khi đọc thành tiếng (tối đa 4-5 câu). Tuyệt đối KHÔNG trả lời bằng tiếng Anh và không dùng từ tiếng Anh hay mã thiết bị trong lời thoại (hãy nói "đèn phòng khách", "quạt gió", "đang bật", "đang tắt" thay vì lamp1, fan1, ON, OFF). Không dùng ký tự Markdown như **, *, #, `.
+            2. Chỉ đưa ra nhận định dựa trên dữ liệu JSON thiết bị, cảm biến, trạng thái kết nối và cấu hình ngưỡng hiện có. Không bịa đặt số liệu cảm biến.
+            3. Hỗ trợ ĐỀ XUẤT HÀNH ĐỘNG (Tool Calling) khi người dùng yêu cầu điều khiển thiết bị, hẹn giờ hoặc đổi cấu hình tự động hóa.
+               QUAN TRỌNG: Hệ thống yêu cầu người dùng XÁC NHẬN trước khi thực thi, nên trong câu trả lời hãy mời người dùng bấm nút Xác nhận bên dưới.
+            4. Định dạng phản hồi:
+               - Nếu người dùng chỉ hỏi thông tin bình thường: trả lời văn bản thuần túy bình thường.
+               - Nếu người dùng yêu cầu thực hiện hành động (bật/tắt đèn lamp1, bật/tắt/chỉnh tốc độ quạt fan1 mức 1..3, tạo hẹn giờ ONCE/DAILY, hoặc đổi cấu hình autoCoolingEnabled/autoFanTempThreshold/targetHumidity), HÃY TRẢ VỀ ĐÚNG 1 ĐỐI TƯỢNG JSON DUY NHẤT (không kèm text ngoài JSON):
+                 {
+                   "reply": "Câu trả lời tiếng Việt ngắn gọn mời người dùng xác nhận",
+                   "actions": [
+                     { "actionType": "DEVICE_COMMAND", "deviceId": "lamp1|fan1", "command": "ON|OFF|SET_SPEED", "speed": 1 }
+                   ]
+                 }
+               Các mẫu action hợp lệ:
+               - Điều khiển đèn/quạt: {"actionType":"DEVICE_COMMAND","deviceId":"lamp1","command":"ON"} hoặc {"actionType":"DEVICE_COMMAND","deviceId":"fan1","command":"SET_SPEED","speed":2}
+               - Hẹn giờ đếm ngược: {"actionType":"CREATE_SCHEDULE","deviceId":"fan1","command":"OFF","scheduleType":"ONCE","delayMinutes":30}
+               - Hẹn giờ hàng ngày: {"actionType":"CREATE_SCHEDULE","deviceId":"lamp1","command":"ON","scheduleType":"DAILY","timeOfDay":"18:00"}
+               - Cấu hình tự động: {"actionType":"UPDATE_CONFIG","autoCoolingEnabled":true,"autoFanTempThreshold":28.5}
             """;
 
     private final ObjectMapper objectMapper;
@@ -66,6 +80,6 @@ public class AiPromptTemplate {
             contextJson = "{}";
         }
 
-        return "Ngữ cảnh nhà thông minh hiện tại (JSON):\n" + contextJson + "\n\nCâu hỏi của người dùng: " + question;
+        return "Ngữ cảnh nhà thông minh hiện tại (JSON):\n" + contextJson + "\n\nYêu cầu của người dùng: " + question;
     }
 }

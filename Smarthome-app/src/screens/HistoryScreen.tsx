@@ -8,13 +8,16 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { GlassCard, LiquidBackground } from '../components/LiquidGlass';
 import SensorTrendChart from '../components/SensorTrendChart';
+import type { AppTheme } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
-import { COLORS } from '../constants/theme';
+import { useTheme } from '../context/ThemeContext';
 import type { DeviceHistoryLog } from '../types/iot';
 import { showConfirm } from '../utils/dialog';
+import { playTapFeedback } from '../utils/sound';
 
 type HistoryFilter = 'ALL' | 'LIGHT' | 'FAN';
 
@@ -31,69 +34,88 @@ function formatLogTime(timestamp: string) {
     now.getMonth() + 1,
   ).padStart(2, '0')}/${now.getFullYear()}`;
 
-  return date === today ? `${time} - Hôm nay` : timestamp;
+  return date === today ? `${time} · Hôm nay` : timestamp;
 }
 
-function HistoryCard({ item }: { item: DeviceHistoryLog }) {
+function HistoryCard({
+  item,
+  theme,
+}: {
+  item: DeviceHistoryLog;
+  theme: AppTheme;
+}) {
   const isLight = item.deviceType === 'LIGHT';
-  const iconColor = item.isOn
+  const accentColor = item.isOn
     ? isLight
-      ? COLORS.warning
-      : COLORS.primary
-    : COLORS.muted;
+      ? theme.amber
+      : theme.primary
+    : theme.muted;
+  const accentSoft = item.isOn
+    ? isLight
+      ? theme.amberSoft
+      : theme.primarySoft
+    : theme.trackBg;
 
   return (
-    <View style={styles.logCard}>
-      <View
-        style={[
-          styles.deviceIcon,
-          item.isOn ? styles.activeDeviceIcon : styles.inactiveDeviceIcon,
-        ]}
-      >
-        {isLight ? (
-          <Ionicons
-            name={item.isOn ? 'bulb' : 'bulb-outline'}
-            size={22}
-            color={iconColor}
-          />
-        ) : (
-          <MaterialCommunityIcons name="fan" size={22} color={iconColor} />
-        )}
-      </View>
-
-      <View style={styles.logDetails}>
-        <Text style={styles.deviceName}>{item.deviceName}</Text>
-        <Text style={styles.action}>{item.action}</Text>
-        <View style={styles.timeRow}>
-          <Ionicons
-            name="time-outline"
-            size={14}
-            color={COLORS.textSecondary}
-          />
-          <Text style={styles.timestamp}>{formatLogTime(item.timestamp)}</Text>
+    <GlassCard style={styles.logCard} radius={20}>
+      <View style={styles.logRow}>
+        <View style={[styles.deviceIcon, { backgroundColor: accentSoft }]}>
+          {isLight ? (
+            <Ionicons
+              name={item.isOn ? 'bulb' : 'bulb-outline'}
+              size={21}
+              color={accentColor}
+            />
+          ) : (
+            <MaterialCommunityIcons name="fan" size={21} color={accentColor} />
+          )}
         </View>
-      </View>
 
-      <View
-        style={[
-          styles.statusBadge,
-          item.isOn ? styles.onBadge : styles.offBadge,
-        ]}
-      >
-        <Text
+        <View style={styles.logDetails}>
+          <Text style={[styles.deviceName, { color: theme.text }]}>
+            {item.deviceName}
+          </Text>
+          <Text style={[styles.action, { color: theme.textSecondary }]}>
+            {item.action}
+          </Text>
+          <View style={styles.timeRow}>
+            <Ionicons
+              name="time-outline"
+              size={13}
+              color={theme.textSecondary}
+            />
+            <Text style={[styles.timestamp, { color: theme.textSecondary }]}>
+              {formatLogTime(item.timestamp)}
+            </Text>
+          </View>
+        </View>
+
+        <View
           style={[
-            styles.statusText,
-            item.isOn ? styles.onText : styles.offText,
+            styles.statusBadge,
+            {
+              backgroundColor: item.isOn ? theme.successLight : theme.trackBg,
+              borderColor: item.isOn ? theme.successBorder : theme.glassBorder,
+            },
           ]}
         >
-          {item.isOn ? 'Bật' : 'Tắt'}
-        </Text>
+          <Text
+            style={[
+              styles.statusText,
+              { color: item.isOn ? theme.success : theme.textSecondary },
+            ]}
+          >
+            {item.isOn ? 'Bật' : 'Tắt'}
+          </Text>
+        </View>
       </View>
-    </View>
+    </GlassCard>
   );
 }
 
 export default function HistoryScreen() {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const { historyLogs, sensorSummary, clearHistory, refreshData } = useIoT();
   const [filter, setFilter] = useState<HistoryFilter>('ALL');
   const [refreshing, setRefreshing] = useState(false);
@@ -118,290 +140,290 @@ export default function HistoryScreen() {
   const confirmClearHistory = () => {
     showConfirm(
       'Xóa lịch sử',
-      'Bạn có chắc muốn xóa toàn bộ lịch sử?',
-      clearHistory,
-      'Xóa',
+      'Bạn có chắc muốn xóa toàn bộ lịch sử hoạt động của các thiết bị không?',
+      () => clearHistory(),
+      'Xóa tất cả',
     );
   };
 
-  const listHeader = (
-    <>
-      <Text style={styles.eyebrow}>SMART HOME</Text>
-      <Text style={styles.title}>Lịch sử</Text>
-
-      <SensorTrendChart summary={sensorSummary} />
-
-      <View style={styles.listToolbar}>
-        <Text style={styles.sectionTitle}>Hoạt động thiết bị</Text>
-        {historyLogs.length > 0 && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={confirmClearHistory}
-            style={({ pressed }) => [
-              styles.clearButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons name="trash-outline" size={15} color={COLORS.danger} />
-            <Text style={styles.clearButtonText}>Xóa lịch sử</Text>
-          </Pressable>
-        )}
-      </View>
-
-      <View style={styles.filterRow}>
-        {FILTERS.map(({ key, label }) => {
-          const selected = filter === key;
-          return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              key={key}
-              onPress={() => setFilter(key)}
-              style={({ pressed }) => [
-                styles.filterChip,
-                selected && styles.selectedFilterChip,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.filterLabel,
-                  selected && styles.selectedFilterLabel,
-                ]}
-              >
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </>
-  );
-
-  const emptyList = (
-    <View style={styles.emptyCard}>
-      <View style={styles.emptyIcon}>
-        <Ionicons
-          name="file-tray-outline"
-          size={27}
-          color={COLORS.textSecondary}
-        />
-      </View>
-      <Text style={styles.emptyTitle}>
-        {historyLogs.length === 0
-          ? 'Chưa có hoạt động nào'
-          : 'Không có hoạt động phù hợp'}
-      </Text>
-      <Text style={styles.emptyMessage}>
-        {historyLogs.length === 0
-          ? 'Hãy thử bật/tắt Đèn hoặc Quạt để xem lịch sử tại đây.'
-          : 'Thử chọn bộ lọc khác để xem lịch sử thiết bị.'}
-      </Text>
-    </View>
-  );
-
   return (
-    <SafeAreaView style={styles.safeArea} edges={[]}>
+    <LiquidBackground>
       <FlatList
         data={filteredLogs}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <HistoryCard item={item} />}
-        ListHeaderComponent={listHeader}
-        ListEmptyComponent={emptyList}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
+        renderItem={({ item }) => (
+          <View style={styles.responsiveColumn}>
+            <HistoryCard item={item} theme={theme} />
+          </View>
+        )}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom, 16) + 98 },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={COLORS.primary}
-            colors={[COLORS.primary]}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
           />
         }
+        ListHeaderComponent={
+          <View style={styles.responsiveColumn}>
+            <View style={styles.header}>
+              <View>
+                <Text style={[styles.eyebrow, { color: theme.primary }]}>
+                  NHẬT KÝ & XU HƯỚNG
+                </Text>
+                <Text style={[styles.title, { color: theme.text }]}>
+                  Lịch sử
+                </Text>
+                <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                  Biểu đồ cảm biến và lịch sử bật/tắt thiết bị
+                </Text>
+              </View>
+              {historyLogs.length > 0 && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Xóa toàn bộ lịch sử"
+                  onPress={confirmClearHistory}
+                  style={({ pressed }) => [
+                    styles.clearButton,
+                    {
+                      backgroundColor: theme.dangerLight,
+                      borderColor: theme.dangerBorder,
+                    },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="trash-outline"
+                    size={16}
+                    color={theme.danger}
+                  />
+                  <Text style={[styles.clearText, { color: theme.danger }]}>
+                    Xóa
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
+            <SensorTrendChart summary={sensorSummary} />
+
+            <View style={styles.filterHeader}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                Nhật ký điều khiển ({filteredLogs.length})
+              </Text>
+            </View>
+
+            <View style={styles.filterRow}>
+              {FILTERS.map(({ key, label }) => {
+                const selected = filter === key;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      playTapFeedback();
+                      setFilter(key);
+                    }}
+                    style={({ pressed }) => [
+                      styles.filterPill,
+                      {
+                        backgroundColor: selected
+                          ? theme.primarySoft
+                          : theme.glassSurface,
+                        borderColor: selected
+                          ? theme.primaryBorder
+                          : theme.glassBorder,
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterLabel,
+                        {
+                          color: selected
+                            ? theme.primary
+                            : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={styles.responsiveColumn}>
+            <GlassCard style={styles.emptyCard} radius={22}>
+              <View
+                style={[styles.emptyIcon, { backgroundColor: theme.trackBg }]}
+              >
+                <Ionicons name="time-outline" size={28} color={theme.muted} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                Chưa có lịch sử hoạt động
+              </Text>
+              <Text style={[styles.emptyDesc, { color: theme.textSecondary }]}>
+                Thao tác bật/tắt đèn, quạt hoặc chạy lịch hẹn giờ sẽ được ghi
+                nhận tại đây.
+              </Text>
+            </GlassCard>
+          </View>
+        }
       />
-    </SafeAreaView>
+    </LiquidBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    backgroundColor: COLORS.background,
-    flex: 1,
-  },
   content: {
-    paddingBottom: 28,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    flexGrow: 1,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+  },
+  responsiveColumn: {
+    alignSelf: 'center',
+    maxWidth: 720,
+    width: '100%',
+  },
+  header: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: 12,
+    justifyContent: 'space-between',
   },
   eyebrow: {
-    color: COLORS.primary,
     fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.4,
+    fontWeight: '800',
+    letterSpacing: 1.3,
   },
   title: {
-    color: COLORS.text,
-    fontSize: 29,
-    fontWeight: '700',
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.6,
     marginTop: 5,
   },
   subtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    marginTop: 5,
-  },
-  listToolbar: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 26,
-  },
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 13.5,
+    marginTop: 4,
   },
   clearButton: {
     alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
     flexDirection: 'row',
-    gap: 5,
-    paddingHorizontal: 4,
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: 13,
     paddingVertical: 8,
   },
-  clearButtonText: {
-    color: COLORS.danger,
-    fontSize: 12,
-    fontWeight: '600',
+  clearText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  filterHeader: {
+    marginBottom: 10,
+    marginTop: 22,
+  },
+  sectionTitle: {
+    fontSize: 16.5,
+    fontWeight: '700',
   },
   filterRow: {
     flexDirection: 'row',
-    gap: 9,
+    gap: 10,
     marginBottom: 14,
-    marginTop: 12,
   },
-  filterChip: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 18,
+  filterPill: {
+    alignItems: 'center',
+    borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 16,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 40,
     paddingVertical: 8,
   },
-  selectedFilterChip: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
   filterLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  selectedFilterLabel: {
-    color: COLORS.surface,
+    fontSize: 13,
+    fontWeight: '700',
   },
   logCard: {
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 17,
-    borderWidth: 1,
-    flexDirection: 'row',
     marginBottom: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 14,
+    padding: 14,
+  },
+  logRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
   },
   deviceIcon: {
     alignItems: 'center',
-    borderRadius: 24,
+    borderRadius: 14,
     height: 46,
     justifyContent: 'center',
-    marginRight: 12,
     width: 46,
-  },
-  activeDeviceIcon: {
-    backgroundColor: '#EFF6FF',
-  },
-  inactiveDeviceIcon: {
-    backgroundColor: '#F1F5F9',
   },
   logDetails: {
     flex: 1,
   },
   deviceName: {
-    color: COLORS.text,
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
   },
   action: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    marginTop: 3,
+    fontSize: 12.5,
+    marginTop: 2,
   },
   timeRow: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 5,
-    marginTop: 8,
+    marginTop: 5,
   },
   timestamp: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 11.5,
   },
   statusBadge: {
-    borderRadius: 12,
-    marginLeft: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  onBadge: {
-    backgroundColor: COLORS.successLight,
-  },
-  offBadge: {
-    backgroundColor: '#F1F5F9',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 4,
   },
   statusText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-  },
-  onText: {
-    color: COLORS.success,
-  },
-  offText: {
-    color: COLORS.textSecondary,
   },
   emptyCard: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    borderWidth: 1,
-    marginTop: 4,
-    paddingHorizontal: 24,
+    marginTop: 8,
+    paddingHorizontal: 22,
     paddingVertical: 30,
   },
   emptyIcon: {
     alignItems: 'center',
-    backgroundColor: COLORS.background,
-    borderRadius: 25,
-    height: 50,
+    borderRadius: 20,
+    height: 54,
     justifyContent: 'center',
-    width: 50,
+    marginBottom: 12,
+    width: 54,
   },
   emptyTitle: {
-    color: COLORS.text,
     fontSize: 15,
     fontWeight: '700',
-    marginTop: 14,
   },
-  emptyMessage: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 7,
+  emptyDesc: {
+    fontSize: 12.5,
+    lineHeight: 19,
+    marginTop: 6,
     textAlign: 'center',
   },
   pressed: {
-    opacity: 0.75,
+    opacity: 0.78,
   },
 });

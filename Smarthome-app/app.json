@@ -1,17 +1,29 @@
 {
   "expo": {
-    "name": "home-app",
-    "slug": "home-app",
-    "version": "1.0.0",
+    "name": "SmartHome IoT",
+    "slug": "smarthome-iot",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/logo.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.smarthome.iot",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      }
     },
     "android": {
+      "package": "com.smarthome.iot",
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#FFFFFF",
+        "backgroundColor": "#0B1224",
         "foregroundImage": "./assets/logo.png"
       },
       "predictiveBackGestureEnabled": false
@@ -27,9 +39,18 @@
         {
           "image": "./assets/logo.png",
           "imageWidth": 200,
-          "backgroundColor": "#FFFFFF"
+          "backgroundColor": "#0B1224"
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-audio"
     ]
   }
 }

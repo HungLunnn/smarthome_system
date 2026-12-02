@@ -11,4 +11,6 @@ public interface AlertRepository extends JpaRepository<AlertEntity, Long> {
     List<AlertEntity> findAllByOrderByIdDesc(Pageable pageable);
 
     List<AlertEntity> findByAcknowledgedFalseOrderByIdDesc(Pageable pageable);
+
+    long deleteByCreatedAtBefore(java.time.Instant cutoff);
 }

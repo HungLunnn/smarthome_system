@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import type {
+  AiPendingAction,
   CreateSchedulePayload,
   DeviceAlertItem,
   DeviceAvailabilityInfo,
@@ -84,9 +85,22 @@ export type BackendCommandStatusResponse = {
 };
 
 export type BackendAiChatResponse = {
+  transcript?: string;
   answer: string;
-  source?: 'openai' | 'local';
+  source?: 'openai' | 'gemini' | 'groq' | 'local';
   fallbackReason?: string | null;
+  pendingActions?: AiPendingAction[];
+  requiresConfirmation?: boolean;
+  timestamp?: string;
+};
+
+export type BackendAiActionResult = {
+  status: string;
+  actionId: string;
+  actionType?: string;
+  summary?: string;
+  message?: string;
+  result?: Record<string, unknown>;
   timestamp?: string;
 };
 
@@ -382,6 +396,112 @@ export function sendAiChat(question: string): Promise<BackendAiChatResponse> {
       body: JSON.stringify({ question }),
     },
     25000,
+  );
+}
+
+export function sendAiVoice(
+  audioBase64: string,
+  mimeType = 'audio/mp4',
+): Promise<BackendAiChatResponse> {
+  return requestJson<BackendAiChatResponse>(
+    '/api/ai/voice',
+    {
+      method: 'POST',
+      body: JSON.stringify({ audioBase64, mimeType }),
+    },
+    35000,
+  );
+}
+
+export async function sendAiVoiceFile(
+  fileUri: string,
+  mimeType = 'audio/mp4',
+): Promise<BackendAiChatResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 35000);
+  const url = `${currentApiBaseUrl}/api/ai/voice-file`;
+  const apiKey = getOptionalApiKey();
+
+  const formData = new FormData();
+  formData.append('file', {
+    uri: fileUri,
+    name: 'voice.m4a',
+    type: mimeType,
+  } as unknown as Blob);
+  formData.append('mimeType', mimeType);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+      },
+      body: formData,
+      signal: controller.signal,
+    });
+
+    const rawText = await response.text();
+    let parsed: unknown = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = rawText;
+      }
+    }
+
+    if (!response.ok) {
+      const serverMessage =
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'message' in parsed &&
+        typeof (parsed as { message?: unknown }).message === 'string'
+          ? (parsed as { message: string }).message
+          : `Backend trả về lỗi HTTP ${response.status}`;
+      throw new ApiError(serverMessage, response.status);
+    }
+
+    return parsed as BackendAiChatResponse;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new ApiError(
+        `Quá thời gian nhận diện giọng nói từ backend (${currentApiBaseUrl}).`,
+      );
+    }
+    throw new ApiError(
+      `Không thể gửi ghi âm tới backend (${currentApiBaseUrl}). Hãy kiểm tra kết nối mạng.`,
+    );
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export function getAiTtsUrl(text: string): string {
+  const params = new URLSearchParams({ text });
+  const apiKey = getOptionalApiKey();
+  if (apiKey) {
+    params.set('apiKey', apiKey);
+  }
+  return `${currentApiBaseUrl}/api/ai/tts?${params.toString()}`;
+}
+
+export function confirmAiAction(actionId: string): Promise<BackendAiActionResult> {
+  return requestJson<BackendAiActionResult>(
+    `/api/ai/actions/${encodeURIComponent(actionId)}/confirm`,
+    { method: 'POST' },
+    10000,
+  );
+}
+
+export function cancelAiAction(actionId: string): Promise<BackendAiActionResult> {
+  return requestJson<BackendAiActionResult>(
+    `/api/ai/actions/${encodeURIComponent(actionId)}/cancel`,
+    { method: 'POST' },
+    8000,
   );
 }
 

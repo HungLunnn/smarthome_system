@@ -11,14 +11,24 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {
+  AnimatedFanIcon,
+  GlassCard,
+  LiquidBackground,
+} from '../components/LiquidGlass';
 import { useIoT } from '../context/IoTContext';
-import { COLORS } from '../constants/theme';
+import { useTheme } from '../context/ThemeContext';
 import type { DeviceScheduleItem } from '../types/iot';
 import { showAlert, showConfirm } from '../utils/dialog';
+import { playTapFeedback, playToggleFeedback } from '../utils/sound';
 
-const FAN_SPEEDS = [1, 2, 3] as const;
+const FAN_SPEEDS = [
+  { speed: 1 as const, label: 'Mức 1', sub: 'Nhẹ' },
+  { speed: 2 as const, label: 'Mức 2', sub: 'Vừa' },
+  { speed: 3 as const, label: 'Mức 3', sub: 'Mạnh' },
+];
 const QUICK_DELAY_PRESETS = [5, 15, 30, 60] as const;
 
 function formatScheduleTime(item: DeviceScheduleItem): string {
@@ -36,6 +46,8 @@ function formatScheduleTime(item: DeviceScheduleItem): string {
 }
 
 export default function DevicesScreen() {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const {
     connectionStatus,
     devices,
@@ -51,7 +63,6 @@ export default function DevicesScreen() {
   } = useIoT();
   const [refreshing, setRefreshing] = useState(false);
 
-  // Schedule form state
   const [schedDevice, setSchedDevice] = useState<'lamp1' | 'fan1'>('lamp1');
   const [schedAction, setSchedAction] = useState<'ON' | 'OFF'>('ON');
   const [schedSpeed, setSchedSpeed] = useState<1 | 2 | 3>(2);
@@ -75,7 +86,10 @@ export default function DevicesScreen() {
 
   const handleCreateSchedule = async () => {
     if (!isOnline) {
-      showAlert('Chưa kết nối', 'Vui lòng kết nối backend trước khi tạo lịch hẹn giờ.');
+      showAlert(
+        'Chưa kết nối',
+        'Vui lòng kết nối backend trước khi tạo lịch hẹn giờ.',
+      );
       return;
     }
 
@@ -98,11 +112,19 @@ export default function DevicesScreen() {
           deviceId: schedDevice,
           type,
           command,
-          speed: type === 'fan' ? (schedAction === 'ON' ? schedSpeed : 0) : undefined,
+          speed:
+            type === 'fan'
+              ? schedAction === 'ON'
+                ? schedSpeed
+                : 0
+              : undefined,
           scheduleType: 'DAILY',
           timeOfDay: trimmedTime,
         });
-        showAlert('Đã tạo lịch hẹn giờ', 'Lịch bật/tắt hàng ngày đã được lưu trên backend.');
+        showAlert(
+          'Đã tạo lịch hẹn giờ',
+          'Lịch bật/tắt hàng ngày đã được lưu trên backend.',
+        );
       } catch (error) {
         showAlert(
           'Không thể tạo lịch',
@@ -129,7 +151,8 @@ export default function DevicesScreen() {
         deviceId: schedDevice,
         type,
         command,
-        speed: type === 'fan' ? (schedAction === 'ON' ? schedSpeed : 0) : undefined,
+        speed:
+          type === 'fan' ? (schedAction === 'ON' ? schedSpeed : 0) : undefined,
         scheduleType: 'ONCE',
         delayMinutes: mins,
       });
@@ -144,7 +167,10 @@ export default function DevicesScreen() {
     }
   };
 
-  const handleToggleSchedule = async (item: DeviceScheduleItem, enabled: boolean) => {
+  const handleToggleSchedule = async (
+    item: DeviceScheduleItem,
+    enabled: boolean,
+  ) => {
     try {
       await toggleScheduleEnabled(item.id, enabled);
     } catch (error) {
@@ -174,465 +200,911 @@ export default function DevicesScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={[]}>
+    <LiquidBackground>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom, 16) + 98 },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={COLORS.primary}
-            colors={[COLORS.primary]}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
           />
         }
       >
-        <Text style={styles.eyebrow}>SMART HOME</Text>
-        <Text style={styles.title}>Thiết bị</Text>
-        
-
-        {!isOnline && (
-          <View style={styles.offlineBanner}>
-            <Ionicons name="cloud-offline-outline" size={19} color={COLORS.danger} />
-            <Text style={styles.offlineText}>
-              Mất kết nối. Lệnh sẽ không được xác nhận cho đến khi kết nối lại.
+        <View style={styles.responsiveColumn}>
+          <View style={styles.pageHeader}>
+            <Text style={[styles.eyebrow, { color: theme.primary }]}>
+              ĐIỀU KHIỂN & HẸN GIỜ
+            </Text>
+            <Text style={[styles.title, { color: theme.text }]}>Thiết bị</Text>
+            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+              Trạng thái đồng bộ trực tiếp với ESP32 qua MQTT
             </Text>
           </View>
-        )}
 
-        <View style={[styles.deviceCard, !isOnline && styles.offlineCard]}>
-          <View style={styles.cardHeader}>
-            <View
-              style={[
-                styles.deviceIcon,
-                devices.light.isOn ? styles.lightOnIcon : styles.inactiveIcon,
-              ]}
+          {!isOnline && (
+            <GlassCard
+              style={styles.offlineBanner}
+              borderColor={theme.dangerBorder}
+              radius={18}
             >
-              <Ionicons
-                name={devices.light.isOn ? 'bulb' : 'bulb-outline'}
-                size={27}
-                color={devices.light.isOn ? COLORS.warning : COLORS.muted}
-              />
-            </View>
-            <View style={styles.deviceInfo}>
-              <Text style={styles.deviceName}>Đèn</Text>
-              <Text style={styles.deviceDescription}>
-                {devices.light.isOn ? 'Đèn đang bật' : 'Đèn đang tắt'}
-              </Text>
-            </View>
-            {devices.light.isPending ? (
-              <ActivityIndicator color={COLORS.primary} />
-            ) : (
-              <Switch
-                accessibilityLabel="Bật hoặc tắt đèn"
-                value={devices.light.isOn}
-                onValueChange={(value) => void setLightOn(value)}
-                disabled={devices.light.isPending}
-                trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                thumbColor={devices.light.isOn ? COLORS.primary : '#F8FAFC'}
-              />
-            )}
-          </View>
-          <View style={styles.cardDivider} />
-          <View style={styles.cardFooter}>
-            <View style={[styles.stateDot, devices.light.isOn && styles.activeDot]} />
-            <Text style={styles.stateText}>
-              Trạng thái: {devices.light.isOn ? 'Bật' : 'Tắt'}
-            </Text>
-            {lightAvail && !devices.light.isPending && (
-              <View
-                style={[
-                  styles.availBadge,
-                  lightAvail.state === 'ONLINE'
-                    ? styles.availOnlineBadge
-                    : styles.availOfflineBadge,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.availBadgeText,
-                    lightAvail.state === 'ONLINE'
-                      ? styles.availOnlineText
-                      : styles.availOfflineText,
-                  ]}
-                >
-                  {lightAvail.state === 'ONLINE' ? 'Trực tuyến' : 'Ngoại tuyến'}
+              <View style={styles.offlineRow}>
+                <Ionicons
+                  name="cloud-offline-outline"
+                  size={19}
+                  color={theme.danger}
+                />
+                <Text style={[styles.offlineText, { color: theme.danger }]}>
+                  Mất kết nối backend. Lệnh điều khiển chỉ xác nhận khi kết nối
+                  lại.
                 </Text>
               </View>
-            )}
-            {devices.light.isPending && (
-              <Text style={styles.pendingText}>Đang chờ xác nhận...</Text>
-            )}
-          </View>
-        </View>
+            </GlassCard>
+          )}
 
-        <View style={[styles.deviceCard, !isOnline && styles.offlineCard]}>
-          <View style={styles.cardHeader}>
+          {/* Light Device Card */}
+          <GlassCard
+            style={[styles.deviceCard, !isOnline && styles.offlineCard]}
+            borderColor={
+              devices.light.isOn ? theme.amberBorder : theme.glassBorder
+            }
+            glowColor={devices.light.isOn ? theme.amberSoft : undefined}
+            radius={26}
+          >
+            <View style={styles.cardHeader}>
+              <View
+                style={[
+                  styles.deviceIcon,
+                  {
+                    backgroundColor: devices.light.isOn
+                      ? theme.amberSoft
+                      : theme.trackBg,
+                    borderColor: devices.light.isOn
+                      ? theme.amberBorder
+                      : theme.glassBorder,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={devices.light.isOn ? 'bulb' : 'bulb-outline'}
+                  size={27}
+                  color={devices.light.isOn ? theme.amber : theme.muted}
+                />
+              </View>
+              <View style={styles.deviceInfo}>
+                <Text style={[styles.deviceName, { color: theme.text }]}>
+                  Đèn phòng khách
+                </Text>
+                <Text
+                  style={[
+                    styles.deviceDescription,
+                    {
+                      color: devices.light.isOn
+                        ? theme.amber
+                        : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  {devices.light.isOn ? 'Đèn đang bật sáng' : 'Đèn đang tắt'}
+                </Text>
+              </View>
+              {devices.light.isPending ? (
+                <ActivityIndicator color={theme.amber} />
+              ) : (
+                <Switch
+                  accessibilityLabel="Bật hoặc tắt đèn"
+                  value={devices.light.isOn}
+                  onValueChange={(value) => {
+                    playToggleFeedback(value);
+                    void setLightOn(value);
+                  }}
+                  disabled={devices.light.isPending}
+                  trackColor={{
+                    false: theme.trackBg,
+                    true: theme.amberBorder,
+                  }}
+                  thumbColor={devices.light.isOn ? theme.amber : '#E2E8F0'}
+                />
+              )}
+            </View>
+
             <View
-              style={[
-                styles.deviceIcon,
-                devices.fan.isOn ? styles.fanOnIcon : styles.inactiveIcon,
-              ]}
-            >
-              <MaterialCommunityIcons
-                name="fan"
-                size={27}
-                color={devices.fan.isOn ? COLORS.primary : COLORS.muted}
+              style={[styles.cardDivider, { backgroundColor: theme.divider }]}
+            />
+            <View style={styles.cardFooter}>
+              <View
+                style={[
+                  styles.stateDot,
+                  {
+                    backgroundColor: devices.light.isOn
+                      ? theme.amber
+                      : theme.muted,
+                  },
+                ]}
               />
-            </View>
-            <View style={styles.deviceInfo}>
-              <Text style={styles.deviceName}>Quạt</Text>
-              <Text style={styles.deviceDescription}>
-                {devices.fan.isOn
-                  ? `Đang chạy · Mức ${devices.fan.speed}`
-                  : 'Quạt đang tắt'}
+              <Text style={[styles.stateText, { color: theme.textSecondary }]}>
+                ID: lamp1 · Trạng thái: {devices.light.isOn ? 'Bật' : 'Tắt'}
               </Text>
+              {lightAvail && !devices.light.isPending && (
+                <View
+                  style={[
+                    styles.availBadge,
+                    {
+                      backgroundColor:
+                        lightAvail.state === 'ONLINE'
+                          ? theme.successLight
+                          : theme.dangerLight,
+                      borderColor:
+                        lightAvail.state === 'ONLINE'
+                          ? theme.successBorder
+                          : theme.dangerBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.availBadgeText,
+                      {
+                        color:
+                          lightAvail.state === 'ONLINE'
+                            ? theme.success
+                            : theme.danger,
+                      },
+                    ]}
+                  >
+                    {lightAvail.state === 'ONLINE'
+                      ? 'Trực tuyến'
+                      : 'Ngoại tuyến'}
+                  </Text>
+                </View>
+              )}
+              {devices.light.isPending && (
+                <Text style={[styles.pendingText, { color: theme.amber }]}>
+                  Đang chờ xác nhận...
+                </Text>
+              )}
             </View>
-            {devices.fan.isPending ? (
-              <ActivityIndicator color={COLORS.primary} />
-            ) : (
-              <Switch
-                accessibilityLabel="Bật hoặc tắt quạt"
-                value={devices.fan.isOn}
-                onValueChange={(value) => void setFanOn(value)}
-                disabled={devices.fan.isPending}
-                trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                thumbColor={devices.fan.isOn ? COLORS.primary : '#F8FAFC'}
-              />
-            )}
-          </View>
+          </GlassCard>
 
-          <View style={styles.speedSection}>
-            <Text style={styles.speedLabel}>Tốc độ gió</Text>
-            <View style={styles.speedOptions}>
-              {FAN_SPEEDS.map((speed) => {
-                const isSelected = devices.fan.speed === speed;
-                const isDisabled = !devices.fan.isOn || devices.fan.isPending;
+          {/* Fan Device Card */}
+          <GlassCard
+            style={[styles.deviceCard, !isOnline && styles.offlineCard]}
+            borderColor={
+              devices.fan.isOn ? theme.primaryBorder : theme.glassBorder
+            }
+            glowColor={devices.fan.isOn ? theme.primarySoft : undefined}
+            radius={26}
+          >
+            <View style={styles.cardHeader}>
+              <View
+                style={[
+                  styles.deviceIcon,
+                  {
+                    backgroundColor: devices.fan.isOn
+                      ? theme.primarySoft
+                      : theme.trackBg,
+                    borderColor: devices.fan.isOn
+                      ? theme.primaryBorder
+                      : theme.glassBorder,
+                  },
+                ]}
+              >
+                <AnimatedFanIcon
+                  isOn={devices.fan.isOn}
+                  speed={devices.fan.speed}
+                  size={27}
+                  color={devices.fan.isOn ? theme.primary : theme.muted}
+                />
+              </View>
+              <View style={styles.deviceInfo}>
+                <Text style={[styles.deviceName, { color: theme.text }]}>
+                  Quạt gió thông minh
+                </Text>
+                <Text
+                  style={[
+                    styles.deviceDescription,
+                    {
+                      color: devices.fan.isOn
+                        ? theme.primary
+                        : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  {devices.fan.isOn
+                    ? `Đang chạy · Mức ${devices.fan.speed}`
+                    : 'Quạt đang tắt'}
+                </Text>
+              </View>
+              {devices.fan.isPending ? (
+                <ActivityIndicator color={theme.primary} />
+              ) : (
+                <Switch
+                  accessibilityLabel="Bật hoặc tắt quạt"
+                  value={devices.fan.isOn}
+                  onValueChange={(value) => {
+                    playToggleFeedback(value);
+                    void setFanOn(value);
+                  }}
+                  disabled={devices.fan.isPending}
+                  trackColor={{
+                    false: theme.trackBg,
+                    true: theme.primaryBorder,
+                  }}
+                  thumbColor={devices.fan.isOn ? theme.primary : '#E2E8F0'}
+                />
+              )}
+            </View>
+
+            <View style={styles.speedSection}>
+              <Text style={[styles.speedLabel, { color: theme.textSecondary }]}>
+                Tốc độ gió PWM
+              </Text>
+              <View style={styles.speedOptions}>
+                {FAN_SPEEDS.map(({ speed, label, sub }) => {
+                  const isSelected =
+                    devices.fan.isOn && devices.fan.speed === speed;
+                  const isDisabled = !devices.fan.isOn || devices.fan.isPending;
+                  return (
+                    <Pressable
+                      key={speed}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        disabled: isDisabled,
+                        selected: isSelected,
+                      }}
+                      onPress={() => {
+                        if (!isDisabled) {
+                          playTapFeedback();
+                          void setFanSpeed(speed);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.speedButton,
+                        {
+                          backgroundColor: isSelected
+                            ? theme.primarySoft
+                            : theme.trackBg,
+                          borderColor: isSelected
+                            ? theme.primaryBorder
+                            : theme.glassBorder,
+                        },
+                        isDisabled && styles.disabledControl,
+                        pressed && !isDisabled && styles.pressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.speedLabelText,
+                          { color: isSelected ? theme.primary : theme.text },
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.speedSubText,
+                          {
+                            color: isSelected
+                              ? theme.primary
+                              : theme.textSecondary,
+                          },
+                        ]}
+                      >
+                        {sub}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View
+              style={[styles.cardDivider, { backgroundColor: theme.divider }]}
+            />
+            <View style={styles.cardFooter}>
+              <View
+                style={[
+                  styles.stateDot,
+                  {
+                    backgroundColor: devices.fan.isOn
+                      ? theme.primary
+                      : theme.muted,
+                  },
+                ]}
+              />
+              <Text style={[styles.stateText, { color: theme.textSecondary }]}>
+                ID: fan1 · Trạng thái:{' '}
+                {devices.fan.isOn ? `Mức ${devices.fan.speed}` : 'Tắt'}
+              </Text>
+              {fanAvail && !devices.fan.isPending && (
+                <View
+                  style={[
+                    styles.availBadge,
+                    {
+                      backgroundColor:
+                        fanAvail.state === 'ONLINE'
+                          ? theme.successLight
+                          : theme.dangerLight,
+                      borderColor:
+                        fanAvail.state === 'ONLINE'
+                          ? theme.successBorder
+                          : theme.dangerBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.availBadgeText,
+                      {
+                        color:
+                          fanAvail.state === 'ONLINE'
+                            ? theme.success
+                            : theme.danger,
+                      },
+                    ]}
+                  >
+                    {fanAvail.state === 'ONLINE' ? 'Trực tuyến' : 'Ngoại tuyến'}
+                  </Text>
+                </View>
+              )}
+              {devices.fan.isPending && (
+                <Text style={[styles.pendingText, { color: theme.primary }]}>
+                  Đang chờ xác nhận...
+                </Text>
+              )}
+            </View>
+          </GlassCard>
+
+          {/* Schedule / Timer Glass Card */}
+          <GlassCard
+            style={[styles.deviceCard, !isOnline && styles.offlineCard]}
+            strong
+            radius={26}
+          >
+            <View style={styles.scheduleHeader}>
+              <View style={styles.scheduleTitleRow}>
+                <View
+                  style={[
+                    styles.smallOrb,
+                    { backgroundColor: theme.primarySoft },
+                  ]}
+                >
+                  <Ionicons
+                    name="alarm-outline"
+                    size={18}
+                    color={theme.primary}
+                  />
+                </View>
+                <View style={styles.scheduleTitleCopy}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.deviceName, { color: theme.text }]}
+                  >
+                    Hẹn giờ thiết bị
+                  </Text>
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.scheduleCaption,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    Lịch hàng ngày hoặc đếm ngược
+                  </Text>
+                </View>
+              </View>
+              <View
+                style={[
+                  styles.countChip,
+                  {
+                    backgroundColor: theme.primarySoft,
+                    borderColor: theme.primaryBorder,
+                  },
+                ]}
+              >
+                <Text style={[styles.countChipText, { color: theme.primary }]}>
+                  {schedules.length} lịch
+                </Text>
+              </View>
+            </View>
+
+            <Text
+              style={[styles.scheduleSubLabel, { color: theme.textSecondary }]}
+            >
+              Chọn thiết bị
+            </Text>
+            <View style={styles.pillRow}>
+              {(
+                [
+                  { key: 'lamp1', label: 'Đèn phòng' },
+                  { key: 'fan1', label: 'Quạt gió' },
+                ] as const
+              ).map(({ key, label }) => {
+                const active = schedDevice === key;
                 return (
                   <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: isDisabled, selected: isSelected }}
-                    key={speed}
+                    key={key}
                     onPress={() => {
-                      if (!isDisabled) {
-                        void setFanSpeed(speed);
-                      }
+                      playTapFeedback();
+                      setSchedDevice(key);
                     }}
-                    style={[
-                      styles.speedButton,
-                      isSelected && devices.fan.isOn && styles.selectedSpeed,
-                      isDisabled && styles.disabledControl,
-                      !isOnline && styles.offlineControl,
+                    style={({ pressed }) => [
+                      styles.pillButton,
+                      {
+                        backgroundColor: active
+                          ? theme.primarySoft
+                          : theme.trackBg,
+                        borderColor: active
+                          ? theme.primaryBorder
+                          : theme.glassBorder,
+                      },
+                      pressed && styles.pressed,
                     ]}
                   >
                     <Text
+                      numberOfLines={1}
                       style={[
-                        styles.speedLabelText,
-                        isSelected && devices.fan.isOn && styles.selectedSpeedText,
+                        styles.pillText,
+                        { color: active ? theme.primary : theme.textSecondary },
                       ]}
                     >
-                      Mức {speed}
+                      {label}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-          </View>
 
-          <View style={styles.cardDivider} />
-          <View style={styles.cardFooter}>
-            <View style={[styles.stateDot, devices.fan.isOn && styles.activeDot]} />
-            <Text style={styles.stateText}>
-              Trạng thái: {devices.fan.isOn ? `Mức ${devices.fan.speed}` : 'Tắt'}
+            <Text
+              style={[styles.scheduleSubLabel, { color: theme.textSecondary }]}
+            >
+              Hành động
             </Text>
-            {fanAvail && !devices.fan.isPending && (
-              <View
-                style={[
-                  styles.availBadge,
-                  fanAvail.state === 'ONLINE'
-                    ? styles.availOnlineBadge
-                    : styles.availOfflineBadge,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.availBadgeText,
-                    fanAvail.state === 'ONLINE'
-                      ? styles.availOnlineText
-                      : styles.availOfflineText,
-                  ]}
-                >
-                  {fanAvail.state === 'ONLINE' ? 'Trực tuyến' : 'Ngoại tuyến'}
-                </Text>
-              </View>
-            )}
-            {devices.fan.isPending && (
-              <Text style={styles.pendingText}>Đang chờ xác nhận...</Text>
-            )}
-          </View>
-        </View>
-
-        <View style={[styles.deviceCard, !isOnline && styles.offlineCard]}>
-          <View style={styles.scheduleHeader}>
-            <View style={styles.scheduleTitleRow}>
-              <Ionicons name="alarm-outline" size={20} color={COLORS.primary} />
-              <Text style={styles.deviceName}>Hẹn giờ thiết bị</Text>
-            </View>
-            <Text style={styles.scheduleCountBadge}>{schedules.length} lịch</Text>
-          </View>
-
-          <Text style={styles.scheduleSubLabel}>Chọn thiết bị & hành động</Text>
-          <View style={styles.pillRow}>
-            <Pressable
-              onPress={() => setSchedDevice('lamp1')}
-              style={[styles.pillButton, schedDevice === 'lamp1' && styles.pillButtonActive]}
-            >
-              <Text style={[styles.pillText, schedDevice === 'lamp1' && styles.pillTextActive]}>
-                Đèn
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setSchedDevice('fan1')}
-              style={[styles.pillButton, schedDevice === 'fan1' && styles.pillButtonActive]}
-            >
-              <Text style={[styles.pillText, schedDevice === 'fan1' && styles.pillTextActive]}>
-                Quạt
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setSchedAction('ON')}
-              style={[styles.pillButton, schedAction === 'ON' && styles.pillButtonActive]}
-            >
-              <Text style={[styles.pillText, schedAction === 'ON' && styles.pillTextActive]}>
-                Bật
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setSchedAction('OFF')}
-              style={[styles.pillButton, schedAction === 'OFF' && styles.pillButtonActive]}
-            >
-              <Text style={[styles.pillText, schedAction === 'OFF' && styles.pillTextActive]}>
-                Tắt
-              </Text>
-            </Pressable>
-          </View>
-
-          {schedDevice === 'fan1' && schedAction === 'ON' && (
             <View style={styles.pillRow}>
-              {FAN_SPEEDS.map((sp) => (
-                <Pressable
-                  key={sp}
-                  onPress={() => setSchedSpeed(sp)}
-                  style={[styles.pillButton, schedSpeed === sp && styles.pillButtonActive]}
-                >
-                  <Text style={[styles.pillText, schedSpeed === sp && styles.pillTextActive]}>
-                    Mức {sp}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-
-          <Text style={styles.scheduleSubLabel}>Kiểu hẹn giờ</Text>
-          <View style={styles.pillRow}>
-            <Pressable
-              onPress={() => setSchedMode('DAILY')}
-              style={[styles.pillButton, schedMode === 'DAILY' && styles.pillButtonActive]}
-            >
-              <Text style={[styles.pillText, schedMode === 'DAILY' && styles.pillTextActive]}>
-                Hàng ngày (HH:mm)
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setSchedMode('ONCE')}
-              style={[styles.pillButton, schedMode === 'ONCE' && styles.pillButtonActive]}
-            >
-              <Text style={[styles.pillText, schedMode === 'ONCE' && styles.pillTextActive]}>
-                Đếm ngược (phút)
-              </Text>
-            </Pressable>
-          </View>
-
-          {schedMode === 'DAILY' ? (
-            <View style={styles.scheduleInputRow}>
-              <TextInput
-                value={timeInput}
-                onChangeText={setTimeInput}
-                placeholder="18:00"
-                placeholderTextColor={COLORS.muted}
-                style={styles.scheduleInput}
-              />
-              <Pressable
-                disabled={isCreatingSchedule || !isOnline}
-                onPress={() => void handleCreateSchedule()}
-                style={[
-                  styles.addScheduleButton,
-                  (isCreatingSchedule || !isOnline) && styles.disabledControl,
-                ]}
-              >
-                {isCreatingSchedule ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Ionicons name="add-circle-outline" size={17} color="#FFFFFF" />
-                )}
-                <Text style={styles.addScheduleButtonText}>Tạo lịch</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View>
-              <View style={styles.pillRow}>
-                {QUICK_DELAY_PRESETS.map((mins) => (
+              {(
+                [
+                  { key: 'ON', label: 'Bật thiết bị' },
+                  { key: 'OFF', label: 'Tắt thiết bị' },
+                ] as const
+              ).map(({ key, label }) => {
+                const active = schedAction === key;
+                return (
                   <Pressable
-                    key={mins}
-                    onPress={() => setDelayInput(String(mins))}
-                    style={[
+                    key={key}
+                    onPress={() => {
+                      playTapFeedback();
+                      setSchedAction(key);
+                    }}
+                    style={({ pressed }) => [
                       styles.pillButton,
-                      delayInput === String(mins) && styles.pillButtonActive,
+                      {
+                        backgroundColor: active
+                          ? theme.primarySoft
+                          : theme.trackBg,
+                        borderColor: active
+                          ? theme.primaryBorder
+                          : theme.glassBorder,
+                      },
+                      pressed && styles.pressed,
                     ]}
                   >
                     <Text
+                      numberOfLines={1}
                       style={[
                         styles.pillText,
-                        delayInput === String(mins) && styles.pillTextActive,
+                        { color: active ? theme.primary : theme.textSecondary },
                       ]}
                     >
-                      {mins} phút
+                      {label}
                     </Text>
                   </Pressable>
-                ))}
+                );
+              })}
+            </View>
+
+            {schedDevice === 'fan1' && schedAction === 'ON' && (
+              <View style={styles.pillRow}>
+                {FAN_SPEEDS.map(({ speed, label }) => {
+                  const active = schedSpeed === speed;
+                  return (
+                    <Pressable
+                      key={speed}
+                      onPress={() => {
+                        playTapFeedback();
+                        setSchedSpeed(speed);
+                      }}
+                      style={({ pressed }) => [
+                        styles.pillButton,
+                        {
+                          backgroundColor: active
+                            ? theme.cyanSoft
+                            : theme.trackBg,
+                          borderColor: active
+                            ? theme.cyanBorder
+                            : theme.glassBorder,
+                        },
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.pillText,
+                          { color: active ? theme.cyan : theme.textSecondary },
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
+            )}
+
+            <Text
+              style={[styles.scheduleSubLabel, { color: theme.textSecondary }]}
+            >
+              Kiểu hẹn giờ
+            </Text>
+            <View style={styles.pillRow}>
+              <Pressable
+                onPress={() => {
+                  playTapFeedback();
+                  setSchedMode('DAILY');
+                }}
+                style={({ pressed }) => [
+                  styles.pillButton,
+                  {
+                    backgroundColor:
+                      schedMode === 'DAILY' ? theme.primarySoft : theme.trackBg,
+                    borderColor:
+                      schedMode === 'DAILY'
+                        ? theme.primaryBorder
+                        : theme.glassBorder,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.pillText,
+                    {
+                      color:
+                        schedMode === 'DAILY'
+                          ? theme.primary
+                          : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  Hàng ngày
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  playTapFeedback();
+                  setSchedMode('ONCE');
+                }}
+                style={({ pressed }) => [
+                  styles.pillButton,
+                  {
+                    backgroundColor:
+                      schedMode === 'ONCE' ? theme.primarySoft : theme.trackBg,
+                    borderColor:
+                      schedMode === 'ONCE'
+                        ? theme.primaryBorder
+                        : theme.glassBorder,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.pillText,
+                    {
+                      color:
+                        schedMode === 'ONCE'
+                          ? theme.primary
+                          : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  Đếm ngược
+                </Text>
+              </Pressable>
+            </View>
+
+            {schedMode === 'DAILY' ? (
               <View style={styles.scheduleInputRow}>
                 <TextInput
-                  value={delayInput}
-                  onChangeText={setDelayInput}
-                  placeholder="Số phút (1-1440)"
-                  placeholderTextColor={COLORS.muted}
-                  keyboardType="number-pad"
-                  style={styles.scheduleInput}
+                  value={timeInput}
+                  onChangeText={setTimeInput}
+                  placeholder="18:00"
+                  placeholderTextColor={theme.muted}
+                  style={[
+                    styles.scheduleInput,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.glassBorder,
+                      color: theme.text,
+                    },
+                  ]}
                 />
                 <Pressable
                   disabled={isCreatingSchedule || !isOnline}
                   onPress={() => void handleCreateSchedule()}
-                  style={[
+                  style={({ pressed }) => [
                     styles.addScheduleButton,
+                    { backgroundColor: theme.primary },
                     (isCreatingSchedule || !isOnline) && styles.disabledControl,
+                    pressed && styles.pressed,
                   ]}
                 >
                   {isCreatingSchedule ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={theme.onPrimary} />
                   ) : (
-                    <Ionicons name="timer-outline" size={17} color="#FFFFFF" />
+                    <Ionicons
+                      name="add-circle-outline"
+                      size={17}
+                      color={theme.onPrimary}
+                    />
                   )}
-                  <Text style={styles.addScheduleButtonText}>Hẹn giờ</Text>
+                  <Text
+                    style={[
+                      styles.addScheduleButtonText,
+                      { color: theme.onPrimary },
+                    ]}
+                  >
+                    Tạo lịch
+                  </Text>
                 </Pressable>
               </View>
-            </View>
-          )}
-
-          <View style={styles.cardDivider} />
-
-          {schedules.length === 0 ? (
-            <Text style={styles.emptyScheduleText}>
-              Chưa có lịch hẹn giờ nào. Ví dụ: "Bật đèn lúc 18:00" hoặc "Tắt quạt sau 30 phút".
-            </Text>
-          ) : (
-            <View style={styles.scheduleList}>
-              {schedules.map((item) => (
-                <View key={item.id} style={styles.scheduleItem}>
-                  <View style={styles.scheduleItemInfo}>
-                    <Text
-                      style={[
-                        styles.scheduleItemName,
-                        !item.enabled && styles.scheduleItemDisabledText,
-                      ]}
-                    >
-                      {item.name}
-                    </Text>
-                    <Text style={styles.scheduleItemMeta}>
-                      {formatScheduleTime(item)}
-                      {item.lastExecutionStatus ? ` · Lần cuối: ${item.lastExecutionStatus}` : ''}
-                    </Text>
-                  </View>
-                  <Switch
-                    value={item.enabled}
-                    onValueChange={(val) => void handleToggleSchedule(item, val)}
-                    trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                    thumbColor={item.enabled ? COLORS.primary : '#F8FAFC'}
+            ) : (
+              <View>
+                <View style={styles.pillRow}>
+                  {QUICK_DELAY_PRESETS.map((mins) => {
+                    const active = delayInput === String(mins);
+                    return (
+                      <Pressable
+                        key={mins}
+                        onPress={() => setDelayInput(String(mins))}
+                        style={({ pressed }) => [
+                          styles.pillButton,
+                          {
+                            backgroundColor: active
+                              ? theme.primarySoft
+                              : theme.trackBg,
+                            borderColor: active
+                              ? theme.primaryBorder
+                              : theme.glassBorder,
+                          },
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.pillText,
+                            {
+                              color: active
+                                ? theme.primary
+                                : theme.textSecondary,
+                            },
+                          ]}
+                        >
+                          {mins} phút
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={styles.scheduleInputRow}>
+                  <TextInput
+                    value={delayInput}
+                    onChangeText={setDelayInput}
+                    placeholder="Số phút (1-1440)"
+                    placeholderTextColor={theme.muted}
+                    keyboardType="number-pad"
+                    style={[
+                      styles.scheduleInput,
+                      {
+                        backgroundColor: theme.inputBg,
+                        borderColor: theme.glassBorder,
+                        color: theme.text,
+                      },
+                    ]}
                   />
                   <Pressable
-                    accessibilityLabel={`Xóa lịch ${item.name}`}
-                    onPress={() => handleDeleteSchedule(item)}
-                    style={styles.deleteScheduleButton}
+                    disabled={isCreatingSchedule || !isOnline}
+                    onPress={() => void handleCreateSchedule()}
+                    style={({ pressed }) => [
+                      styles.addScheduleButton,
+                      { backgroundColor: theme.primary },
+                      (isCreatingSchedule || !isOnline) &&
+                        styles.disabledControl,
+                      pressed && styles.pressed,
+                    ]}
                   >
-                    <Ionicons name="trash-outline" size={17} color={COLORS.danger} />
+                    {isCreatingSchedule ? (
+                      <ActivityIndicator size="small" color={theme.onPrimary} />
+                    ) : (
+                      <Ionicons
+                        name="timer-outline"
+                        size={17}
+                        color={theme.onPrimary}
+                      />
+                    )}
+                    <Text
+                      style={[
+                        styles.addScheduleButtonText,
+                        { color: theme.onPrimary },
+                      ]}
+                    >
+                      Hẹn giờ
+                    </Text>
                   </Pressable>
                 </View>
-              ))}
-            </View>
-          )}
-        </View>
+              </View>
+            )}
 
-        <Text style={styles.acknowledgementNote}>
-          Thay đổi chỉ được áp dụng sau khi hệ thống xác nhận lệnh.
-        </Text>
+            <View
+              style={[styles.cardDivider, { backgroundColor: theme.divider }]}
+            />
+
+            {schedules.length === 0 ? (
+              <Text
+                style={[
+                  styles.emptyScheduleText,
+                  { color: theme.textSecondary },
+                ]}
+              >
+                Chưa có lịch hẹn giờ nào. Ví dụ: "Bật đèn lúc 18:00" hoặc "Tắt
+                quạt sau 30 phút".
+              </Text>
+            ) : (
+              <View style={styles.scheduleList}>
+                {schedules.map((item) => (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.scheduleItem,
+                      {
+                        backgroundColor: theme.glassSurface,
+                        borderColor: theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    <View style={styles.scheduleItemInfo}>
+                      <Text
+                        style={[
+                          styles.scheduleItemName,
+                          {
+                            color: item.enabled ? theme.text : theme.muted,
+                            textDecorationLine: item.enabled
+                              ? 'none'
+                              : 'line-through',
+                          },
+                        ]}
+                      >
+                        {item.name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.scheduleItemMeta,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {formatScheduleTime(item)}
+                        {item.lastExecutionStatus
+                          ? ` · ${item.lastExecutionStatus}`
+                          : ''}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={item.enabled}
+                      onValueChange={(val) => {
+                        playToggleFeedback(val);
+                        void handleToggleSchedule(item, val);
+                      }}
+                      trackColor={{
+                        false: theme.trackBg,
+                        true: theme.primaryBorder,
+                      }}
+                      thumbColor={item.enabled ? theme.primary : '#E2E8F0'}
+                    />
+                    <Pressable
+                      accessibilityLabel={`Xóa lịch ${item.name}`}
+                      hitSlop={8}
+                      onPress={() => {
+                        playTapFeedback();
+                        handleDeleteSchedule(item);
+                      }}
+                      style={({ pressed }) => [
+                        styles.deleteScheduleButton,
+                        { backgroundColor: theme.dangerLight },
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={16}
+                        color={theme.danger}
+                      />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+          </GlassCard>
+
+          <Text
+            style={[
+              styles.acknowledgementNote,
+              { color: theme.textSecondary },
+            ]}
+          >
+            Thay đổi chỉ được áp dụng sau khi hệ thống xác nhận lệnh từ thiết bị.
+          </Text>
+        </View>
       </ScrollView>
-    </SafeAreaView>
+    </LiquidBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    backgroundColor: COLORS.background,
-    flex: 1,
-  },
   content: {
-    paddingBottom: 28,
-    paddingHorizontal: 20,
-    paddingTop: 16,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+  },
+  responsiveColumn: {
+    alignSelf: 'center',
+    maxWidth: 720,
+    width: '100%',
+  },
+  pageHeader: {
+    marginBottom: 8,
+    paddingHorizontal: 2,
   },
   eyebrow: {
-    color: COLORS.primary,
     fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.4,
+    fontWeight: '800',
+    letterSpacing: 1.3,
   },
   title: {
-    color: COLORS.text,
-    fontSize: 29,
-    fontWeight: '700',
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.6,
     marginTop: 5,
   },
   subtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    marginTop: 5,
+    fontSize: 13.5,
+    marginTop: 4,
   },
   offlineBanner: {
+    marginTop: 14,
+    padding: 14,
+  },
+  offlineRow: {
     alignItems: 'center',
-    backgroundColor: COLORS.dangerLight,
-    borderRadius: 13,
     flexDirection: 'row',
     gap: 10,
-    marginTop: 22,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
   },
   offlineText: {
-    color: COLORS.danger,
     flex: 1,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     lineHeight: 18,
   },
   deviceCard: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 20,
-    borderWidth: 1,
-    marginTop: 22,
+    marginTop: 16,
     padding: 18,
   },
   offlineCard: {
-    opacity: 0.72,
+    opacity: 0.78,
   },
   cardHeader: {
     alignItems: 'center',
@@ -640,263 +1112,229 @@ const styles = StyleSheet.create({
   },
   deviceIcon: {
     alignItems: 'center',
-    borderRadius: 15,
+    borderRadius: 16,
+    borderWidth: 1,
     height: 54,
     justifyContent: 'center',
-    marginRight: 13,
+    marginRight: 14,
     width: 54,
-  },
-  lightOnIcon: {
-    backgroundColor: '#FEF3C7',
-  },
-  fanOnIcon: {
-    backgroundColor: '#DBEAFE',
-  },
-  inactiveIcon: {
-    backgroundColor: COLORS.background,
   },
   deviceInfo: {
     flex: 1,
   },
   deviceName: {
-    color: COLORS.text,
-    fontSize: 16,
+    fontSize: 16.5,
     fontWeight: '700',
   },
   deviceDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    marginTop: 5,
+    fontSize: 12.5,
+    fontWeight: '600',
+    marginTop: 4,
   },
   cardDivider: {
-    backgroundColor: COLORS.border,
     height: 1,
-    marginTop: 17,
+    marginTop: 16,
   },
   cardFooter: {
     alignItems: 'center',
     flexDirection: 'row',
-    minHeight: 35,
+    minHeight: 34,
     paddingTop: 10,
   },
   stateDot: {
-    backgroundColor: COLORS.muted,
     borderRadius: 4,
     height: 8,
     marginRight: 8,
     width: 8,
   },
-  activeDot: {
-    backgroundColor: COLORS.success,
-  },
   stateText: {
-    color: COLORS.textSecondary,
     flex: 1,
     fontSize: 12,
+    fontWeight: '500',
   },
   pendingText: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  availBadge: {
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  availOnlineBadge: {
-    backgroundColor: COLORS.successLight,
-  },
-  availOfflineBadge: {
-    backgroundColor: COLORS.dangerLight,
-  },
-  availBadgeText: {
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '700',
   },
-  availOnlineText: {
-    color: COLORS.success,
+  availBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
   },
-  availOfflineText: {
-    color: COLORS.danger,
+  availBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   speedSection: {
-    marginTop: 19,
+    marginTop: 18,
   },
   speedLabel: {
-    color: COLORS.text,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
-    marginBottom: 11,
+    marginBottom: 10,
   },
   speedOptions: {
     flexDirection: 'row',
-    gap: 9,
+    gap: 10,
   },
   speedButton: {
-    backgroundColor: COLORS.background,
-    borderColor: COLORS.border,
-    borderRadius: 11,
+    alignItems: 'center',
+    borderRadius: 14,
     borderWidth: 1,
     flex: 1,
-    overflow: 'hidden',
-    paddingHorizontal: 4,
-    paddingVertical: 11,
-    alignItems: 'center',
+    minHeight: 52,
+    justifyContent: 'center',
+    paddingVertical: 10,
   },
   speedLabelText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
   },
-  selectedSpeedText: {
-    color: COLORS.primary,
-  },
-  selectedSpeed: {
-    backgroundColor: '#DBEAFE',
-    borderColor: COLORS.primary,
-  },
-  disabledControl: {
-    opacity: 0.45,
-  },
-  offlineControl: {
-    opacity: 0.7,
-  },
-  acknowledgementNote: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    marginHorizontal: 8,
-    marginTop: 22,
-    textAlign: 'center',
+  speedSubText: {
+    fontSize: 11,
+    marginTop: 2,
   },
   scheduleHeader: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: 10,
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   scheduleTitleRow: {
     alignItems: 'center',
+    flex: 1,
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
+    minWidth: 0,
   },
-  scheduleCountBadge: {
-    backgroundColor: '#EFF6FF',
-    borderRadius: 10,
-    color: COLORS.primary,
+  scheduleTitleCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  smallOrb: {
+    alignItems: 'center',
+    borderRadius: 12,
+    height: 38,
+    justifyContent: 'center',
+    width: 38,
+  },
+  scheduleCaption: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  countChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  countChipText: {
     fontSize: 11,
     fontWeight: '700',
-    overflow: 'hidden',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
   },
   scheduleSubLabel: {
-    color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: '600',
-    marginBottom: 7,
+    marginBottom: 8,
     marginTop: 8,
   },
   pillRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 6,
+    marginBottom: 8,
   },
   pillButton: {
     alignItems: 'center',
-    backgroundColor: COLORS.background,
-    borderColor: COLORS.border,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     flex: 1,
+    justifyContent: 'center',
+    minHeight: 40,
     paddingHorizontal: 6,
     paddingVertical: 8,
   },
-  pillButtonActive: {
-    backgroundColor: '#DBEAFE',
-    borderColor: COLORS.primary,
-  },
   pillText: {
-    color: COLORS.textSecondary,
     fontSize: 12,
-    fontWeight: '600',
-  },
-  pillTextActive: {
-    color: COLORS.primary,
     fontWeight: '700',
   },
   scheduleInputRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 6,
+    gap: 10,
+    marginTop: 4,
   },
   scheduleInput: {
-    backgroundColor: COLORS.background,
-    borderColor: COLORS.border,
-    borderRadius: 11,
+    borderRadius: 13,
     borderWidth: 1,
-    color: COLORS.text,
     flex: 1,
-    fontSize: 13,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  addScheduleButton: {
-    alignItems: 'center',
-    backgroundColor: COLORS.primary,
-    borderRadius: 11,
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'center',
+    fontSize: 13.5,
+    fontWeight: '600',
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
+  addScheduleButton: {
+    alignItems: 'center',
+    borderRadius: 13,
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 16,
+  },
   addScheduleButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '800',
   },
   emptyScheduleText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 12,
+    fontSize: 12.5,
+    lineHeight: 19,
+    marginTop: 14,
     textAlign: 'center',
   },
   scheduleList: {
     gap: 10,
-    marginTop: 12,
+    marginTop: 14,
   },
   scheduleItem: {
     alignItems: 'center',
-    backgroundColor: COLORS.background,
-    borderColor: COLORS.border,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   scheduleItemInfo: {
     flex: 1,
   },
   scheduleItemName: {
-    color: COLORS.text,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
   },
-  scheduleItemDisabledText: {
-    color: COLORS.muted,
-    textDecorationLine: 'line-through',
-  },
   scheduleItemMeta: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 11.5,
     marginTop: 3,
   },
   deleteScheduleButton: {
-    padding: 6,
+    alignItems: 'center',
+    borderRadius: 10,
+    height: 34,
+    justifyContent: 'center',
+    width: 34,
+  },
+  acknowledgementNote: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginHorizontal: 8,
+    marginTop: 18,
+    textAlign: 'center',
+  },
+  disabledControl: {
+    opacity: 0.45,
+  },
+  pressed: {
+    opacity: 0.78,
   },
 });

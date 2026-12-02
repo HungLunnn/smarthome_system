@@ -1,9 +1,20 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Line, Polyline, Text as SvgText } from 'react-native-svg';
+import Svg, {
+  Circle,
+  Defs,
+  Line,
+  LinearGradient,
+  Polygon,
+  Polyline,
+  Stop,
+  Text as SvgText,
+} from 'react-native-svg';
 
-import { COLORS } from '../constants/theme';
+import { GlassCard } from './LiquidGlass';
+import { useTheme } from '../context/ThemeContext';
 import type { SensorSummaryData } from '../types/iot';
+import { playTapFeedback } from '../utils/sound';
 
 type MetricTab = 'temperature' | 'humidity';
 
@@ -11,12 +22,12 @@ type SensorTrendChartProps = {
   summary: SensorSummaryData | null;
 };
 
-const CHART_WIDTH = 310;
-const CHART_HEIGHT = 135;
-const PAD_LEFT = 34;
-const PAD_RIGHT = 12;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 22;
+const CHART_WIDTH = 330;
+const CHART_HEIGHT = 152;
+const PAD_LEFT = 36;
+const PAD_RIGHT = 14;
+const PAD_TOP = 16;
+const PAD_BOTTOM = 24;
 
 function formatShortTime(iso: string) {
   const d = new Date(iso);
@@ -28,26 +39,28 @@ function formatShortTime(iso: string) {
 }
 
 export default function SensorTrendChart({ summary }: SensorTrendChartProps) {
+  const { theme } = useTheme();
   const [metric, setMetric] = useState<MetricTab>('temperature');
 
   const isTemp = metric === 'temperature';
   const metricData = isTemp ? summary?.temperature : summary?.humidity;
   const unit = isTemp ? '°C' : '%';
-  const lineColor = isTemp ? '#EA580C' : '#0284C7';
+  const lineColor = isTemp ? theme.orange : theme.cyan;
+  const softAccent = isTemp ? theme.orangeSoft : theme.cyanSoft;
 
-  // Backend returns newest-first; reverse for chronological left-to-right plot
   const samples = [...(metricData?.samples ?? [])].reverse().slice(-16);
 
   const values = samples.map((s) => s.value);
   const rawMin = values.length > 0 ? Math.min(...values) : 0;
   const rawMax = values.length > 0 ? Math.max(...values) : 100;
-  const padding = Math.max(1, (rawMax - rawMin) * 0.2);
+  const padding = Math.max(1, (rawMax - rawMin) * 0.22);
   const minVal = Math.floor(rawMin - padding);
   const maxVal = Math.ceil(rawMax + padding);
   const range = Math.max(1, maxVal - minVal);
 
   const plotWidth = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
   const plotHeight = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+  const baselineY = PAD_TOP + plotHeight;
 
   const points = samples.map((sample, idx) => {
     const x =
@@ -63,26 +76,78 @@ export default function SensorTrendChart({ summary }: SensorTrendChartProps) {
     .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
     .join(' ');
 
+  const areaPoints =
+    points.length > 1
+      ? `${points[0].x.toFixed(1)},${baselineY.toFixed(1)} ${polylinePoints} ${points[points.length - 1].x.toFixed(1)},${baselineY.toFixed(1)}`
+      : '';
+
   return (
-    <View style={styles.card}>
+    <GlassCard style={styles.card} strong radius={24}>
       <View style={styles.header}>
-        <Text style={styles.title}>Biểu đồ cảm biến</Text>
-        <View style={styles.tabGroup}>
+        <View>
+          <Text style={[styles.title, { color: theme.text }]}>
+            Biểu đồ cảm biến
+          </Text>
+          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+            {samples.length > 0
+              ? `${samples.length} mẫu gần nhất`
+              : 'Chưa có dữ liệu đo'}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.tabGroup,
+            {
+              backgroundColor: theme.trackBg,
+              borderColor: theme.glassBorder,
+            },
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
-            onPress={() => setMetric('temperature')}
-            style={[styles.tab, isTemp && styles.activeTab]}
+            onPress={() => {
+              playTapFeedback();
+              setMetric('temperature');
+            }}
+            style={({ pressed }) => [
+              styles.tab,
+              isTemp && {
+                backgroundColor: theme.orangeSoft,
+                borderColor: theme.orange,
+              },
+              pressed && styles.pressed,
+            ]}
           >
-            <Text style={[styles.tabText, isTemp && styles.activeTabText]}>
+            <Text
+              style={[
+                styles.tabText,
+                { color: isTemp ? theme.orange : theme.textSecondary },
+              ]}
+            >
               Nhiệt độ
             </Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            onPress={() => setMetric('humidity')}
-            style={[styles.tab, !isTemp && styles.activeTab]}
+            onPress={() => {
+              playTapFeedback();
+              setMetric('humidity');
+            }}
+            style={({ pressed }) => [
+              styles.tab,
+              !isTemp && {
+                backgroundColor: theme.cyanSoft,
+                borderColor: theme.cyan,
+              },
+              pressed && styles.pressed,
+            ]}
           >
-            <Text style={[styles.tabText, !isTemp && styles.activeTabText]}>
+            <Text
+              style={[
+                styles.tabText,
+                { color: !isTemp ? theme.cyan : theme.textSecondary },
+              ]}
+            >
               Độ ẩm
             </Text>
           </Pressable>
@@ -90,38 +155,84 @@ export default function SensorTrendChart({ summary }: SensorTrendChartProps) {
       </View>
 
       <View style={styles.statsRow}>
-        <View style={styles.statPill}>
-          <Text style={styles.statLabel}>Thấp nhất</Text>
-          <Text style={styles.statValue}>
+        <View
+          style={[
+            styles.statPill,
+            {
+              backgroundColor: theme.glassSurface,
+              borderColor: theme.glassBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+            Thấp nhất
+          </Text>
+          <Text style={[styles.statValue, { color: theme.text }]}>
             {metricData?.min != null ? `${metricData.min}${unit}` : '—'}
           </Text>
         </View>
-        <View style={styles.statPill}>
-          <Text style={styles.statLabel}>Trung bình</Text>
+        <View
+          style={[
+            styles.statPill,
+            {
+              backgroundColor: softAccent,
+              borderColor: lineColor,
+            },
+          ]}
+        >
+          <Text style={[styles.statLabel, { color: lineColor }]}>
+            Trung bình
+          </Text>
           <Text style={[styles.statValue, { color: lineColor }]}>
             {metricData?.avg != null ? `${metricData.avg}${unit}` : '—'}
           </Text>
         </View>
-        <View style={styles.statPill}>
-          <Text style={styles.statLabel}>Cao nhất</Text>
-          <Text style={styles.statValue}>
+        <View
+          style={[
+            styles.statPill,
+            {
+              backgroundColor: theme.glassSurface,
+              borderColor: theme.glassBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+            Cao nhất
+          </Text>
+          <Text style={[styles.statValue, { color: theme.text }]}>
             {metricData?.max != null ? `${metricData.max}${unit}` : '—'}
           </Text>
         </View>
       </View>
 
       {samples.length === 0 ? (
-        <View style={styles.emptyChart}>
-          <Text style={styles.emptyText}>
-            Chưa có mẫu cảm biến. Hãy gửi dữ liệu từ ESP32 hoặc nút Test API trong Cài đặt.
+        <View
+          style={[
+            styles.emptyChart,
+            { backgroundColor: theme.glassSurface, borderColor: theme.divider },
+          ]}
+        >
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            Chưa có mẫu cảm biến. Hãy gửi dữ liệu từ ESP32 hoặc dùng nút Test API
+            trong Cài đặt.
           </Text>
         </View>
       ) : (
         <View style={styles.svgContainer}>
-          <Svg width="100%" height={CHART_HEIGHT} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}>
+          <Svg
+            width="100%"
+            height={CHART_HEIGHT}
+            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+          >
+            <Defs>
+              <LinearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={lineColor} stopOpacity="0.34" />
+                <Stop offset="100%" stopColor={lineColor} stopOpacity="0.0" />
+              </LinearGradient>
+            </Defs>
+
             {[0, 0.5, 1].map((ratio) => {
               const y = PAD_TOP + plotHeight * ratio;
-              const labelVal = Math.round(maxVal - range * ratio);
               return (
                 <Line
                   key={`grid-${ratio}`}
@@ -129,22 +240,23 @@ export default function SensorTrendChart({ summary }: SensorTrendChartProps) {
                   y1={y}
                   x2={CHART_WIDTH - PAD_RIGHT}
                   y2={y}
-                  stroke={COLORS.border}
+                  stroke={theme.divider}
                   strokeWidth={1}
                   strokeDasharray="3 3"
                 />
               );
             })}
+
             {[0, 0.5, 1].map((ratio) => {
               const y = PAD_TOP + plotHeight * ratio + 3;
               const labelVal = Math.round(maxVal - range * ratio);
               return (
                 <SvgText
                   key={`ylabel-${ratio}`}
-                  x={PAD_LEFT - 6}
+                  x={PAD_LEFT - 7}
                   y={y}
-                  fill={COLORS.textSecondary}
-                  fontSize="9"
+                  fill={theme.textSecondary}
+                  fontSize="9.5"
                   textAnchor="end"
                 >
                   {labelVal}
@@ -152,43 +264,52 @@ export default function SensorTrendChart({ summary }: SensorTrendChartProps) {
               );
             })}
 
+            {areaPoints ? (
+              <Polygon points={areaPoints} fill="url(#areaGrad)" />
+            ) : null}
+
             {points.length > 1 && (
               <Polyline
                 points={polylinePoints}
                 fill="none"
                 stroke={lineColor}
-                strokeWidth={2.4}
+                strokeWidth={2.6}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
             )}
 
-            {points.map((pt, idx) => (
-              <Circle
-                key={`pt-${idx}`}
-                cx={pt.x}
-                cy={pt.y}
-                r={idx === points.length - 1 ? 4 : 2.5}
-                fill={lineColor}
-              />
-            ))}
+            {points.map((pt, idx) => {
+              const isLast = idx === points.length - 1;
+              return (
+                <Circle
+                  key={`pt-${idx}`}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={isLast ? 4.5 : 2.6}
+                  fill={lineColor}
+                  stroke={isLast ? theme.text : 'none'}
+                  strokeWidth={isLast ? 1.5 : 0}
+                />
+              );
+            })}
 
             {points.length > 0 && (
               <>
                 <SvgText
                   x={PAD_LEFT}
-                  y={CHART_HEIGHT - 5}
-                  fill={COLORS.textSecondary}
-                  fontSize="9"
+                  y={CHART_HEIGHT - 6}
+                  fill={theme.textSecondary}
+                  fontSize="9.5"
                   textAnchor="start"
                 >
                   {formatShortTime(points[0].sample.timestamp)}
                 </SvgText>
                 <SvgText
                   x={CHART_WIDTH - PAD_RIGHT}
-                  y={CHART_HEIGHT - 5}
-                  fill={COLORS.textSecondary}
-                  fontSize="9"
+                  y={CHART_HEIGHT - 6}
+                  fill={theme.textSecondary}
+                  fontSize="9.5"
                   textAnchor="end"
                 >
                   {formatShortTime(points[points.length - 1].sample.timestamp)}
@@ -198,89 +319,88 @@ export default function SensorTrendChart({ summary }: SensorTrendChartProps) {
           </Svg>
         </View>
       )}
-    </View>
+    </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    borderWidth: 1,
     marginTop: 18,
-    padding: 15,
+    padding: 18,
   },
   header: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row',
     gap: 10,
+    justifyContent: 'space-between',
   },
   title: {
-    color: COLORS.text,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
+  subtitle: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
   tabGroup: {
+    borderRadius: 12,
+    borderWidth: 1,
     flexDirection: 'row',
-    backgroundColor: COLORS.background,
-    borderRadius: 10,
-    padding: 2,
+    gap: 4,
+    padding: 3,
   },
   tab: {
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  activeTab: {
-    backgroundColor: COLORS.surface,
+    borderColor: 'transparent',
+    borderRadius: 9,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
   },
   tabText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  activeTabText: {
-    color: COLORS.primary,
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   statsRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 12,
+    gap: 10,
+    marginTop: 14,
   },
   statPill: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-    borderRadius: 11,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
     alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
   },
   statLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '600',
   },
   statValue: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
     marginTop: 3,
   },
   svgContainer: {
-    marginTop: 10,
+    marginTop: 12,
   },
   emptyChart: {
     alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
     justifyContent: 'center',
-    paddingVertical: 20,
-    paddingHorizontal: 12,
+    marginTop: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 22,
   },
   emptyText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
+    fontSize: 12.5,
+    lineHeight: 19,
     textAlign: 'center',
-    lineHeight: 18,
+  },
+  pressed: {
+    opacity: 0.78,
   },
 });

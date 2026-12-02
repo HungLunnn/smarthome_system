@@ -92,7 +92,7 @@ mosquitto -v -c mosquitto.conf
 
 Backend mặc định chạy tại **`http://localhost:8090`**.
 
-### Chạy toàn bộ 19 bài kiểm thử tự động (dùng H2 in-memory)
+### Chạy toàn bộ 28 bài kiểm thử tự động (dùng H2 in-memory)
 ```powershell
 cd smart-home-backed
 .\mvnw.cmd test
@@ -105,7 +105,7 @@ cd smart-home-backed
 # Kết quả: target\smart-home-backed-0.0.1-SNAPSHOT.jar
 ```
 
-### Khởi chạy Backend
+### Khởi chạy Backend và Frontend
 - **Cách 1 — Chạy với MySQL:**
   ```powershell
   cd smart-home-backed
@@ -122,6 +122,19 @@ cd smart-home-backed
   java -jar target\smart-home-backed-0.0.1-SNAPSHOT.jar --spring.profiles.active=h2
   ```
 
+**Frontend**
+```powershell
+cd "d:\do an tot nghiep\smarthome_system\Smarthome-app"
+
+# Chạy cả Web (http://localhost:8081) lẫn QR quét bằng Expo Go trên điện thoại:
+npx expo start --web --port 8081
+```
+
+**Tổng hợp (1 lệnh — tự lọc đúng IP LAN thật)**
+```powershell
+cd "d:\do an tot nghiep\smarthome_system"
+powershell -ExecutionPolicy Bypass -File .\scripts\start-dev.ps1 -WithSimulator
+```
 ---
 
 ## 4. Chạy bộ giả lập Firmware ESP32
@@ -160,7 +173,15 @@ python scripts\firmware_simulator.py --mode http --api http://localhost:8090
 | `POST` | `/api/alerts/{id}/ack` | Đánh dấu đã đọc/xác nhận cảnh báo |
 | `DELETE` | `/api/alerts` | Xóa toàn bộ cảnh báo |
 | `GET` / `PUT` | `/api/config` | Đọc và cập nhật cấu hình (`targetHumidity`, `autoCoolingEnabled`, ngưỡng bật quạt/cảnh báo) |
-| `POST` | `/api/ai/chat` | Hỏi đáp Trợ lý AI dựa trên dữ liệu ngôi nhà thực tế |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/schedules` | Quản lý lịch hẹn giờ tự động (`DAILY` theo `HH:mm` / `ONCE` đếm ngược theo phút) |
+| `GET` / `POST` | `/api/system/retention` & `/run` | Xem chính sách nén/dọn DB (`B-11`) và kích hoạt chạy thủ công |
+| `GET` | `/api/devices/sensors/hourly` | Truy vấn dữ liệu cảm biến đã nén theo giờ (`min/avg/max/sampleCount`) |
+| `POST` | `/api/ai/chat` | Hỏi đáp Trợ lý AI & đề xuất hành động chờ xác nhận (`pendingActions`, HITL) |
+| `POST` | `/api/ai/voice` & `/api/ai/voice-file` | Nhận giọng nói (Base64 hoặc `FormData` audio), chuyển văn bản (STT) và xử lý câu lệnh |
+| `POST` | `/api/ai/actions/{actionId}/confirm` & `/cancel` | Xác nhận thực thi thật hoặc hủy hành động AI đề xuất (hết hạn sau 5 phút, dùng 1 lần) |
+| `GET` | `/api/ai/tts?text=...` | Tổng hợp giọng nữ Tiếng Việt chuẩn (`audio/mpeg`) cho App đọc phản hồi AI |
+
+> Xem sơ đồ kiến trúc và chi tiết 6 luồng hoạt động End-to-End tại **[../README.md](../README.md)**.
 
 ---
 

@@ -18,4 +18,8 @@ public interface AiProviderAdapter {
     boolean isConfigured();
 
     ProviderResult complete(String systemPrompt, String userPrompt);
+
+    default ProviderResult transcribeAudio(String audioBase64, String mimeType) {
+        return ProviderResult.failure("voice", "Voice transcription is not supported by this provider");
+    }
 }

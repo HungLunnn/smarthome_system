@@ -91,13 +91,31 @@ export type DeviceAlertItem = {
   createdAt: string;
 };
 
+export type AiPendingActionStatus =
+  | 'PENDING_CONFIRMATION'
+  | 'EXECUTED'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export type AiPendingAction = {
+  actionId: string;
+  actionType: 'DEVICE_COMMAND' | 'CREATE_SCHEDULE' | 'UPDATE_CONFIG' | string;
+  summary: string;
+  params?: Record<string, unknown>;
+  status: AiPendingActionStatus;
+  createdAt?: string;
+  expiresAt?: string;
+};
+
 export type AIChatMessage = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
-  source?: 'openai' | 'local';
+  source?: 'openai' | 'gemini' | 'groq' | 'local';
   isError?: boolean;
+  isVoice?: boolean;
+  pendingActions?: AiPendingAction[];
 };
 
 export type DeviceScheduleItem = {
